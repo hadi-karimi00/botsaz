@@ -1,0 +1,13 @@
+.git
+research
+.opencode
+products
+docs
+.tmp
+.env
+*.md
+__pycache__
+
+.agents
+.ruff_cache
+.env.*

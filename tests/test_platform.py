@@ -1,0 +1,428 @@
+"""Use an isolated PostgreSQL schema. No Telegram, Docker or payment traffic."""
+
+import asyncio
+from contextlib import nullcontext as MockContext
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from cryptography.fernet import Fernet
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.api import main as api
+from app.db.models import Base, Instance, Payment, Plan, User
+from app.provisioner.client import ProvisionerError
+from app.provisioner.driver import DockerDriver, ProvisionError
+from app.services import instances, payments, pricing, wallet
+from app.workers import billing
+
+
+@pytest_asyncio.fixture
+async def db(monkeypatch, tmp_path):
+    monkeypatch.setattr(api.readiness, "notify", AsyncMock())
+    schema = "test_" + uuid4().hex
+    monkeypatch.setattr(api.S, "field_encryption_key", Fernet.generate_key().decode())
+    monkeypatch.setattr(api, "RECEIPT_DIR", tmp_path)
+    monkeypatch.setattr(api, "_notify_owners_receipt", AsyncMock())
+    monkeypatch.setattr(billing, "_notify", AsyncMock())
+    monkeypatch.setattr(billing, "provisioner", AsyncMock())
+    engine = create_async_engine(api.S.database_url, connect_args={"server_settings": {"search_path": schema}})
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(api, "SessionFactory", sessions)
+    monkeypatch.setattr(billing, "SessionFactory", sessions)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA {schema}"))
+        await conn.run_sync(Base.metadata.create_all)
+    try:
+        async with sessions() as s:
+            await pricing.seed_if_empty(s)
+            for uid in (1, 2):
+                s.add(User(id=uid, terms_accepted_at=datetime.now(UTC)))
+            await s.flush()
+            await wallet.credit(s, 1, Decimal("10"), "topup", "seed")
+            await s.commit()
+        yield sessions
+    finally:
+        api.app.dependency_overrides.clear()
+        async with engine.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await engine.dispose()
+
+
+async def buy(db, kind="monthly", token="fake", uid=1):
+    async with db.begin() as s:
+        plan = await s.scalar(select(Plan).where(Plan.kind == kind).order_by(Plan.id))
+        return await instances.create_purchase(
+            s,
+            user_id=uid,
+            plan=plan,
+            product_id=plan.product_id,
+            admin_telegram_id=uid,
+            bot_token=token,
+            bot_username="fake_bot",
+            idempotency_key=uuid4().hex,
+        )
+
+
+@pytest.mark.asyncio
+async def test_wallet_replay_and_refund(db):
+    async def debit():
+        async with db.begin() as s:
+            return await wallet.debit(s, 1, Decimal("1"), "purchase", "same")
+
+    results = await asyncio.gather(*(debit() for _ in range(6)))
+    assert len({tx.id for tx in results}) == 1
+    inst = await buy(db)
+    async with db.begin() as s:
+        await instances.finalize_failure(s, inst.id, "failed")
+        await instances.finalize_failure(s, inst.id, "failed")
+        assert (await instances.finalize_success(s, inst.id, "late")).status == "failed"
+        assert await wallet.get_balance(s, 1) == 9
+    assert (await buy(db)).id != inst.id
+
+
+@pytest.mark.asyncio
+async def test_trial_and_conversion(db):
+    results = await asyncio.gather(buy(db, "trial"), buy(db, "trial", "second"), return_exceptions=True)
+    assert sum(isinstance(v, instances.InvalidOrder) for v in results) == 1
+    inst = next(v for v in results if isinstance(v, Instance))
+    async with db.begin() as s:
+        row = await instances.finalize_success(s, inst.id, "container")
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await billing.billing_tick({})
+    client = AsyncMock()
+    async with db.begin() as s:
+        assert (await s.get(Instance, inst.id)).status == "expired"
+        with pytest.raises(instances.InvalidOrder):
+            await instances.manage(s, client, inst.id, 1, "start")
+        await instances.change_plan(s, client, inst.id, 1, 1, "convert")
+    with pytest.raises(instances.InvalidOrder):
+        await buy(db, "trial", "third")
+    client.start.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_ownership_expiry_renewal(db):
+    inst = await buy(db)
+    client = billing.provisioner
+    async with db.begin() as s:
+        row = await instances.finalize_success(s, inst.id, "container")
+        for action in ("delete", "stop", "restart"):
+            with pytest.raises(instances.InvalidOrder):
+                await instances.manage(s, client, inst.id, 2, action, "fake_bot")
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    assert not client.mock_calls
+    client.stop.side_effect = ProvisionerError("offline")
+    await billing.billing_tick({})
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "running"
+    client.stop.side_effect = None
+    await billing.billing_tick({})
+    client.start.side_effect = ProvisionerError("offline")
+    with pytest.raises(ProvisionerError):
+        async with db.begin() as s:
+            await instances.change_plan(s, client, inst.id, 1, 1, "renew")
+    client.start.side_effect = None
+    async with db.begin() as s:
+        assert await wallet.get_balance(s, 1) == Decimal("9.01")
+        row = await s.get(Instance, inst.id)
+        assert row.status == "suspended" and "grace_until" in row.meta
+        row = await instances.change_plan(s, client, inst.id, 1, 1, "renew")
+        assert row.status == "running" and "grace_until" not in row.meta
+        expiry = row.expires_at
+        await instances.change_plan(s, client, inst.id, 1, 1, "renew")
+        assert row.expires_at == expiry
+        assert await wallet.get_balance(s, 1) == Decimal("8.02")
+
+
+@pytest.mark.asyncio
+async def test_hourly(db):
+    with pytest.raises(wallet.InsufficientFunds):
+        await buy(db, "hourly", uid=2)
+    inst = await buy(db, "hourly")
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+    await billing.billing_tick({})
+    await billing.billing_tick({})
+    async with db() as s:
+        assert await wallet.get_balance(s, 1) == Decimal("9.99824")
+
+
+@pytest.mark.asyncio
+async def test_receipt(db, tmp_path):
+    async with db.begin() as s:
+        payment = await payments.create_manual_topup(s, 1, Decimal("5"))
+        user = await s.get(User, 2)
+    api.app.dependency_overrides[api.current_user] = lambda: user
+    path = f"/api/topups/{payment.id}/receipt"
+    files = {"file": ("receipt.jpg", b"\xff\xd8\xfftest", "image/jpeg")}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://test") as client:
+        for amount in ("NaN", "Infinity", "0", "501", "1.000000001"):
+            assert (await client.post("/api/topups/manual", json={"amount_usd": amount})).status_code == 400
+        assert (await client.post(path, files=files)).status_code == 409
+        assert not list(tmp_path.iterdir())
+        async with db() as s:
+            assert (await s.get(Payment, payment.id)).status == "pending"
+            user = await s.get(User, 1)
+        assert (await client.post(path, files=files)).status_code == 200
+        assert (await client.post(path, files=files)).status_code == 409
+        assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_backup_failure(tmp_path):
+    driver = DockerDriver("", "", "", "", 3306, "", str(tmp_path))
+    container = Mock(status="exited")
+    container.exec_run.return_value = (1, b"")
+    driver._container = Mock(return_value=container)
+    driver.drop_db_and_user = Mock()
+    with pytest.raises(ProvisionError):
+        driver.delete("u-12345678", "db", "user", "pw")
+    container.stop.assert_called_once()
+    container.remove.assert_not_called()
+    driver.drop_db_and_user.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_job_reconciliation(db, monkeypatch, tmp_path):
+    from app.provisioner import main as server
+    from app.services import provisioning
+
+    monkeypatch.setattr(server, "job_dir", tmp_path)
+    monkeypatch.setattr(server.settings, "provisioner_api_key", "test-secret")
+    monkeypatch.setattr(server.settings, "instance_mode", "tunnel")
+    create = Mock(return_value={"container_id": "sample", "container_name": "sample"})
+    monkeypatch.setattr(server.driver, "provision", create)
+    inst = await buy(db)
+    async with db.begin() as s:
+        row = await s.get(Instance, inst.id)
+        row.created_at = datetime.now(UTC) - timedelta(minutes=11)
+        request = provisioning.payload(row, await s.get(Plan, row.plan_id))
+    assert request["domain"] == server.settings.panel_domain
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=server.app), base_url="http://test", headers={"X-API-Key": "test-secret"}
+    ) as client:
+        for _ in range(2):
+            resp = await client.post("/jobs/provision", json=request)
+            assert resp.status_code == 202
+        create.assert_called_once()
+        assert not server.jobs
+        result = (await client.get("/jobs/" + inst.meta["job_id"])).json()
+        assert result["status"] == "done"
+        assert request["db_password"] not in str(result)
+    billing.provisioner.get_job.return_value = result
+    await billing.billing_tick({})
+    async with db() as s:
+        row = await s.get(Instance, inst.id)
+        assert row.status == "running" and row.container_id == "sample"
+        assert await wallet.get_balance(s, 1) == Decimal("9.01")
+
+
+@pytest.mark.asyncio
+async def test_failed_install(db):
+    from app.services import provisioning
+
+    inst = await buy(db)
+    client = AsyncMock()
+    client.get_job.return_value = {"status": "failed", "error": "failed setup"}
+    assert (await provisioning.install(db, client, inst.id, {})).status == "failed"
+    async with db() as s:
+        assert await wallet.get_balance(s, 1) == 10
+
+
+@pytest.mark.asyncio
+async def test_expired_stopped_and_failed_backup(db):
+    inst = await buy(db)
+    async with db.begin() as s:
+        row = await instances.finalize_success(s, inst.id, "container")
+        row.status = "stopped"
+        row.expires_at = datetime.now(UTC) - timedelta(hours=1)
+    await billing.billing_tick({})
+    async with db.begin() as s:
+        row = await s.get(Instance, inst.id)
+        assert row.status == "suspended"
+        row.meta = {**row.meta, "grace_until": row.expires_at.isoformat()}
+    billing.provisioner.delete.side_effect = ProvisionerError("backup failed")
+    await billing.billing_tick({})
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "suspended"
+    billing.provisioner.delete.side_effect = None
+    await billing.billing_tick({})
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "deleted"
+
+
+@pytest.mark.asyncio
+async def test_same_token(db):
+    results = await asyncio.gather(buy(db, "trial"), buy(db, "trial", uid=2), return_exceptions=True)
+    assert sum(isinstance(v, instances.DuplicateToken) for v in results) == 1
+    assert sum(isinstance(v, Instance) for v in results) == 1
+
+
+@pytest.mark.asyncio
+async def test_admin_panel(db, monkeypatch):
+    from app.bot import admin
+    from app.db.models import AuditLog
+
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    inst = await buy(db)
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+        for path in (
+            "users",
+            "bots",
+            "audit",
+            "payments",
+            "settings",
+            "search",
+            "ledger:0:1",
+            "user:1",
+            "bots:0:1",
+            "plan:1",
+            f"bot:{inst.id}",
+        ):
+            with pytest.raises(instances.InvalidOrder):
+                await admin.view(s, 2, "admin:" + path)
+            text, buttons, _ = await admin.view(s, 1, "admin:" + path)
+            assert text and buttons.inline_keyboard
+            assert all(len(b.callback_data.encode()) <= 64 for row in buttons.inline_keyboard for b in row)
+        _, _, st = await admin.view(s, 1, "admin:ask:wallet:2")
+        with pytest.raises(instances.InvalidOrder):
+            await admin.read_input(s, 1, st, "NaN")
+        _, _, confirmation = await admin.read_input(s, 1, st, "+4.51")
+        with pytest.raises(instances.InvalidOrder):
+            await admin.apply(s, billing.provisioner, 2, confirmation)
+        await admin.apply(s, billing.provisioner, 1, confirmation)
+        assert await wallet.get_balance(s, 2) == Decimal("4.51")
+        for action in ("ban:2", "close:1", f"stop:{inst.id}"):
+            _, _, st = await admin.view(s, 1, "admin:ask:" + action)
+            await admin.apply(s, billing.provisioner, 1, st)
+        assert (await s.get(User, 2)).is_banned
+        assert (await s.get(Instance, inst.id)).status == "stopped"
+        assert await s.scalar(select(AuditLog).where(AuditLog.action == "admin.wallet"))
+    with pytest.raises(instances.InvalidOrder):
+        await buy(db, token="other")
+
+
+@pytest.mark.asyncio
+async def test_admin_settings_and_search(db, monkeypatch):
+    from app.bot import admin
+
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    inst = await buy(db)
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+        _, _, st = await admin.view(s, 1, "admin:search")
+        _, buttons, _ = await admin.read_input(s, 1, st, "@fake_bot")
+        assert buttons.inline_keyboard[0][0].callback_data == f"admin:bot:{inst.id}"
+        for action, value in (
+            ("price:1", "2.50"),
+            ("grace:0", "10"),
+            ("support:0", "@support"),
+            (f"extend:{inst.id}", "4"),
+        ):
+            _, _, st = await admin.view(s, 1, "admin:ask:" + action)
+            _, _, confirmation = await admin.read_input(s, 1, st, value)
+            await admin.apply(s, billing.provisioner, 1, confirmation)
+        await s.flush()
+        assert (await s.get(Plan, 1)).price_usd == Decimal("2.50")
+        assert await pricing.get_setting(s, "grace_days") == "10"
+        assert await pricing.get_setting(s, "support_username") == "@support"
+
+
+def test_telegram_menu_and_webhook(monkeypatch):
+    from app.provisioner import driver
+
+    client = Mock()
+    monkeypatch.setattr(driver.httpx, "Client", lambda **kw: MockContext(client))
+    calls = []
+    menu = {"type": "default"}
+    slug = "u-0123456789abcdef1234"
+    prefix = f"https://bot.example.com/{slug}"
+
+    def respond(url, json):
+        nonlocal menu
+        method = url.split("/")[-1]
+        calls.append(method)
+        if method == "setChatMenuButton":
+            menu = json["menu_button"]
+        if method == "setWebhook":
+            assert json["url"] == prefix + "/index.php"
+        result = {"getChatMenuButton": menu, "getWebhookInfo": {"url": prefix + "/index.php"}}.get(method, True)
+        return httpx.Response(200, json={"ok": True, "result": result})
+
+    client.post.side_effect = respond
+    instance = DockerDriver("", "", "", "", 3306, "")
+    instance._setup_webhook("bot.example.com", slug, "fake")
+    assert menu["web_app"]["url"] == prefix + "/app/"
+    assert calls.count("getChatMenuButton") == 2 and "getWebhookInfo" in calls
+
+
+def test_wrong_tenant_rejected(monkeypatch):
+    from app.provisioner import driver
+
+    client = Mock()
+    client.get.return_value = httpx.Response(
+        200, headers={"X-Botsaz-Instance": "other"}, text="window.__APP_CONFIG__"
+    )
+    monkeypatch.setattr(driver.httpx, "Client", lambda **kw: MockContext(client))
+    with pytest.raises(ProvisionError):
+        DockerDriver.verify_webapp("bot.example.com", "u-0123456789abcdef1234", 1)
+
+
+@pytest.mark.asyncio
+async def test_lost_job_does_not_destroy_a_live_container(db):
+    inst = await buy(db)
+    async with db.begin() as s:
+        row = await s.get(Instance, inst.id)
+        row.created_at = datetime.now(UTC) - timedelta(minutes=11)
+    billing.provisioner.get_job.side_effect = ProvisionerError("lost", stage="missing")
+    billing.provisioner.exists.return_value = True
+    await billing.billing_tick({})
+    billing.provisioner.delete.assert_not_called()
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "provisioning"
+    billing.provisioner.exists.return_value = False
+    await billing.billing_tick({})
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "failed"
+        assert await wallet.get_balance(s, 1) == 10
+
+
+def test_new_tenant_path_and_router():
+    driver = DockerDriver("", "mariadb", "", "", 3306, "")
+    driver._client = Mock()
+    driver.create_db_and_user = Mock()
+    driver._setup_webhook = Mock()
+    driver.verify_webapp = Mock()
+    container = driver._client.containers.create.return_value
+    container.exec_run.return_value = 0, b""
+    slug = "u-1234567890abcdef1234"
+    host = "bot.example.com"
+    driver.provision(
+        Mock(),
+        slug=slug,
+        image="product",
+        delivery_mode="webhook",
+        domain=host,
+        bot_token="fake",
+        admin_telegram_id=2,
+        db_name="db",
+        db_user="user",
+        db_password="password",
+        max_connections=20,
+        cpu=1.0,
+        mem_mb=512,
+        pids_limit=256,
+    )
+    args = driver.client.containers.create.call_args.kwargs
+    assert args["environment"]["URL_PATH"] == slug == args["hostname"]
+    router = "traefik.http.routers.fx_" + slug.replace("-", "_")
+    assert args["labels"][router + ".rule"] == f"Host(`{host}`) && (Path(`/{slug}`) || PathPrefix(`/{slug}/`))"
+    assert args["labels"][router + ".tls.certresolver"] == "le"
+    driver.verify_webapp.assert_called_once_with(host, slug)
+    driver._setup_webhook.assert_called_once_with(host, slug, "fake")

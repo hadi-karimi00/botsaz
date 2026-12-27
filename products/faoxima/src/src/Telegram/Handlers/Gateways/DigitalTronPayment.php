@@ -34,8 +34,11 @@ final class DigitalTronPayment
                 $result = \Faoxima\Payments\Crypto\ManualCrypto::crypto_create_invoice($from_id, $amountIrt, $cur, $invoiceMeta);
                 if (empty($result['ok'])) {
                     if (($result['error'] ?? '') === 'invoice-pending') {
-                        $orderCode = htmlspecialchars((string) $result['order_id'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-                        sendmessage($from_id, "⏳ فاکتور فعال دارید. از پیام پرداخت قبلی ادامه دهید.\nکد پیگیری <code>{$orderCode}</code>", $keyboard, 'HTML');
+                        $pdo = \Faoxima\Core\Database\Db::getDatabaseConnection();
+                        $report = \Faoxima\Payments\Settlement\InvoiceActions::find($pdo, (string) $from_id, (string) $result['order_id']);
+                        if ($report !== null) {
+                            \Faoxima\Telegram\Support\OpenInvoiceNotice::show($pdo, $from_id, 0, $report, $dpmm[0], \Faoxima\Telegram\Support\OpenInvoiceNotice::context((array) $user));
+                        }
                         return;
                     }
                     $errMap = [
@@ -76,7 +79,9 @@ final class DigitalTronPayment
                     $memoBlock = \Faoxima\Telegram\Support\MessageTemplates::get('payment_crypto_memo_block', ['memo' => $walletMemo]);
                 }
 
-                $invoiceMsg = \Faoxima\Telegram\Support\MessageTemplates::get($isManualCur ? 'payment_crypto_invoice_manual' : 'payment_crypto_invoice_auto', [
+                $verifyMode = (string) ($result['verify_mode'] ?? '');
+                $isDetectMode = !$isManualCur && $verifyMode === \Faoxima\Payments\Crypto\CryptoPolicy::MODE_AUTO;
+                $invoiceMsg = \Faoxima\Telegram\Support\MessageTemplates::get($isManualCur ? 'payment_crypto_invoice_manual' : ($isDetectMode ? 'payment_crypto_invoice_detect' : 'payment_crypto_invoice_auto'), [
                     'order_id' => $result['order_id'],
                     'currency' => $cur,
                     'network' => $result['network'],
@@ -101,21 +106,25 @@ final class DigitalTronPayment
                 $btnCopyAmount = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_copy_amount'), 'copy_text' => ['text' => $amountStr], '_rxcolor' => 'crypto_order:' . $result['order_id'] . ':copy_amount'];
                 if ($styleAmount) $btnCopyAmount['style'] = $styleAmount;
 
-                $btnPaid = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_paid_submit'), 'callback_data' => 'digitaltron_submit_' . $result['order_id']];
+                $btnPaid = $isDetectMode
+                    ? ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_check_status'), 'callback_data' => 'cryptochk_' . $result['order_id']]
+                    : ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_paid_submit'), 'callback_data' => 'digitaltron_submit_' . $result['order_id']];
                 if ($stylePaid) $btnPaid['style'] = $stylePaid;
 
-                $invoiceKbRows = [
-                    [$btnCopyWallet, $btnCopyAmount],
+                $invoiceKbButtons = [
+                    'copy_wallet' => $btnCopyWallet,
+                    'copy_amount' => $btnCopyAmount,
                 ];
                 if ($isTonNetwork && $walletMemo !== '') {
                     $btnCopyMemo = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_copy_memo'), 'copy_text' => ['text' => $walletMemo], '_rxcolor' => 'crypto_order:' . $result['order_id'] . ':copy_memo'];
                     if ($styleMemo) $btnCopyMemo['style'] = $styleMemo;
-                    $invoiceKbRows[] = [$btnCopyMemo];
+                    $invoiceKbButtons['copy_memo'] = $btnCopyMemo;
                 }
-                $invoiceKbRows[] = [$btnPaid];
-                $btnInvoiceBack = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_invoice_back'), 'callback_data' => 'crypto_cancel_' . $result['order_id']];
+                $invoiceKbButtons['paid_submit'] = $btnPaid;
+                $btnInvoiceBack = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_crypto_invoice_cancel'), 'callback_data' => 'crypto_cancel_' . $result['order_id']];
                 if ($styleBack) $btnInvoiceBack['style'] = $styleBack;
-                $invoiceKbRows[] = [$btnInvoiceBack];
+                $invoiceKbButtons['invoice_back'] = $btnInvoiceBack;
+                $invoiceKbRows = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('crypto_invoice', $invoiceKbButtons, [['copy_wallet', 'copy_amount'], ['copy_memo'], ['paid_submit'], ['invoice_back']]);
                 $invoiceKb = json_encode(['inline_keyboard' => $invoiceKbRows], JSON_UNESCAPED_UNICODE);
 
                 $resp = null;

@@ -123,7 +123,7 @@ final class Conversations
             ?? \Faoxima\Telegram\Routing\ConversationRoutes::recharge($user, $datain, $photoid, $rwPickMatch, $rccPick);
         $telegramHandler = match ($telegramRoute) {
             'trial' => 'TrialProvisioning',
-            'tonpay_list', 'rialit_action', 'rialit_view', 'tetraminator_action', 'tetraminator_view', 'atlaspay_action', 'tonpay_action', 'tonpay_receipt', 'tonpay_refund', 'checkout_wallet' => 'PaymentFollowup',
+            'tonpay_list', 'rialit_action', 'rialit_view', 'tetraminator_action', 'tetraminator_check_active', 'tetraminator_view', 'blufox_action', 'atlaspay_action', 'tonpay_action', 'tonpay_receipt', 'tonpay_refund', 'checkout_wallet' => 'PaymentFollowup',
             'help_menu', 'help_category', 'help_topic' => 'Help',
             'support_menu', 'ticket_list', 'ticket_new', 'ticket_department', 'ticket_cancel', 'ticket_subject', 'ticket_subject_invalid', 'ticket_text_only', 'ticket_media_choice', 'ticket_media_count', 'ticket_media_invalid', 'ticket_collect', 'ticket_submit', 'ticket_body_invalid', 'ticket_open', 'ticket_reply', 'ticket_album', 'ticket_close' => 'Tickets',
             'miniapp_pending', 'faq' => 'MiniAppPending',
@@ -141,9 +141,12 @@ final class Conversations
             'crypto_pick', 'crypto_amount', 'crypto_hash', 'crypto_photo' => 'RechargeCryptoReceipts',
             'recharge_amount', 'recharge_no_discount', 'recharge_discount_prompt', 'recharge_discount' => 'RechargeAmount',
             'recharge_payment' => 'RechargePayment',
+            'crypto_status' => 'CryptoStatusCheck',
+            'custom_gateway_action' => 'CustomGatewayFollowup',
             default => null,
         };
 
+        \Faoxima\Telegram\Feedback\Reactions::route($telegramRoute, $telegramHandler);
         $telegramHandlerResult = match ($telegramHandler) {
                 null => true,
                 'BulkPurchaseSelection' => \Faoxima\Telegram\Handlers\BulkPurchaseSelection::handle(
@@ -345,7 +348,6 @@ final class Conversations
                     _rx_nav_styles: $_rx_nav_styles ?? null,
                     back: $back,
                     backuser: $backuser,
-                    connect: $connect ?? null,
                     datain: $datain,
                     datakeyboard: $datakeyboard,
                     datatextbot: $datatextbot,
@@ -525,6 +527,20 @@ final class Conversations
                     usernamePromptKb: $usernamePromptKb ?? null,
                     username_ac: $username_ac ?? null,
                     value: $value
+                ),
+                'CustomGatewayFollowup' => \Faoxima\Telegram\Handlers\CustomGatewayFollowup::handle(
+                    callback_query_id: $callback_query_id ?? null,
+                    datain: $datain ?? null,
+                    from_id: $from_id ?? null,
+                    message_id: $message_id ?? null,
+                    pdo: $pdo ?? null,
+                    setting: $setting ?? null
+                ),
+                'CryptoStatusCheck' => \Faoxima\Telegram\Handlers\Gateways\CheckCryptoStatus::handle(
+                    callback_query_id: $callback_query_id ?? null,
+                    datain: $datain ?? null,
+                    from_id: $from_id ?? null,
+                    keyboard: $keyboard ?? null
                 ),
                 'Wallet' => \Faoxima\Telegram\Handlers\Wallet::handle(
                     datain: $datain,

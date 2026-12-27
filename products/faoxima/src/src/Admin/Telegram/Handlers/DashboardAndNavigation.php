@@ -14,6 +14,7 @@ final class DashboardAndNavigation
         $NowPaymentsManage,
         $Startelegram,
         $abangateway,
+        $residesh,
         $adminAction,
         $adminChannelMenu,
         $adminExecution,
@@ -83,7 +84,20 @@ final class DashboardAndNavigation
                 $miniAppInstructionText = \Faoxima\Admin\Telegram\Bootstrap\RuntimeHelpers::rxBuildMiniAppInstructionText($domainhostsEscaped, $rxCronAutoStatus);
             }
             $text_admin = sprintf($text_panel_admin_login_template, $version, $version_mini_app);
-            \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $text_admin, $keyboardadmin, 'HTML');
+            $text_admin = \Faoxima\Admin\Telegram\Advertising\VersionMessageAd::append($text_admin);
+            $rxAdminEntry = '';
+            \Faoxima\Telegram\Media\SectionMedia::rx_section_media_enter('admin', $from_id, $rxAdminEntry);
+            $rxAdminBanner = \Faoxima\Telegram\Media\SectionMedia::rx_section_banner_enter('admin', $from_id, $rxAdminEntry, 0, $text_admin, $keyboardadmin, 'HTML');
+            if ($rxAdminBanner === null) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $text_admin, $keyboardadmin, 'HTML');
+            } else {
+                if (method_exists(\Faoxima\Telegram\Navigation\NavParents::class, 'rxNavTrackKeyboard') && function_exists('rx_isAdminChat') && rx_isAdminChat($from_id)) {
+                    \Faoxima\Telegram\Navigation\NavParents::rxNavTrackKeyboard($from_id, $keyboardadmin);
+                }
+                if (!empty($GLOBALS['callback_query_id'])) {
+                    telegram('answerCallbackQuery', ['callback_query_id' => $GLOBALS['callback_query_id'], 'cache_time' => 1]);
+                }
+            }
             $miniAppInstructionHidden = isset($user['hide_mini_app_instruction']) ? (string) $user['hide_mini_app_instruction'] : '0';
             if ($miniAppInstructionHidden !== '1') {
                 $miniAppInstructionKeyboard = json_encode([
@@ -116,6 +130,7 @@ final class DashboardAndNavigation
             }
             $version_mini_app = file_get_contents('app/version');
             $text_admin = sprintf($text_panel_admin_login_template, $version, $version_mini_app);
+            $text_admin = \Faoxima\Admin\Telegram\Advertising\VersionMessageAd::append($text_admin);
             \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $text_admin, $keyboardadmin, 'HTML');
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
             return;
@@ -151,6 +166,10 @@ final class DashboardAndNavigation
             break;
         case 5:
             $currentStep = isset($user['step']) ? (string) $user['step'] : '';
+            if (in_array($currentStep, \Faoxima\Admin\Telegram\CodeManager::LEGACY_STEPS, true)) {
+                \Faoxima\Admin\Telegram\CodeManager::recoverLegacyStep($from_id, $user);
+                return;
+            }
             if (\Faoxima\Services\Panels\PanelSetup::rxAddPanelIsStep($currentStep)) {
                 $draft = json_decode((string) ($user['Processing_value'] ?? ''), true);
                 $panelTypeBack = is_array($draft) ? (string) ($draft['type'] ?? '') : '';
@@ -212,7 +231,7 @@ final class DashboardAndNavigation
                 'confirmremovepanel', 'add_link_panel_edit', 'getlocoption',
                 'switchtype_pick', 'switchtype_link_panel', 'switchtype_username_panel',
                 'switchtype_password_panel', 'switchtype_guard_version', 'switchtype_guard_api_key', 'switchtype_remna_token',
-                'switchtype_rebecca_api_key', 'switchtype_pasarguard_api_key',
+                'switchtype_rebecca_api_key', 'switchtype_pasarguard_api_key', 'switchtype_connector_api_key', 'add_connector_api_key',
                 'switchtype_pasarguard_auth_method', 'switchtype_pasarguard_username', 'switchtype_pasarguard_password',
                 'switchtype_xui_api_mode', 'switchtype_xui_token', 'switchtype_confirm',
             ];
@@ -317,11 +336,17 @@ final class DashboardAndNavigation
                     'getmaxvariza' => $variza,
                     'helpvariza' => $variza,
                     'urlabangateway' => $abangateway,
+                    'urlresidesh' => $residesh,
                     'apiabangateway' => $abangateway,
+                    'apiresidesh' => $residesh,
                     'getcashabangateway' => $abangateway,
+                    'getcashresidesh' => $residesh,
                     'getmainabangateway' => $abangateway,
+                    'getmainresidesh' => $residesh,
                     'getmaxabangateway' => $abangateway,
+                    'getmaxresidesh' => $residesh,
                     'helpabangateway' => $abangateway,
+                    'helpresidesh' => $residesh,
                     'apiatlaspay' => $atlaspay,
                     'getcashatlaspay' => $atlaspay,
                     'getmainatlaspay' => $atlaspay,
@@ -342,6 +367,7 @@ final class DashboardAndNavigation
                     'gettextblupal' => $blupal,
                     'gettextvariza' => $variza,
                     'gettextabangateway' => $abangateway,
+                    'gettextresidesh' => $residesh,
                     'gettextatlaspay' => $atlaspay,
                     'gettextiranpay1' => $iranpaykeyboard,
                     'gettextzarinpal' => $keyboardzarinpal,
@@ -377,16 +403,16 @@ final class DashboardAndNavigation
                 ];
 
                 $productStepKeyboardMap = [
-                    'change_price' => $change_product,
-                    'change_note' => $change_product,
-                    'change_categroy' => $change_product,
-                    'change_name' => $change_product,
-                    'change_type_agent' => $change_product,
-                    'change_reset_data' => $change_product,
-                    'change_loc_data' => $change_product,
-                    'getlistpanel' => $change_product,
-                    'change_val' => $change_product,
-                    'change_time' => $change_product,
+                    'change_price' => $keyboard_shop_manage,
+                    'change_note' => $keyboard_shop_manage,
+                    'change_categroy' => $keyboard_shop_manage,
+                    'change_name' => $keyboard_shop_manage,
+                    'change_type_agent' => $keyboard_shop_manage,
+                    'change_reset_data' => $keyboard_shop_manage,
+                    'change_loc_data' => $keyboard_shop_manage,
+                    'getlistpanel' => $keyboard_shop_manage,
+                    'change_val' => $keyboard_shop_manage,
+                    'change_time' => $keyboard_shop_manage,
                 ];
 
                 if (in_array($currentStep, ['admin_nav_cart_settings'], true)) {
@@ -480,11 +506,9 @@ final class DashboardAndNavigation
                 }
 
                 $discountSteps = [
-                    'getdiscont', 'getfirstdiscount', 'getlimitcode', 'getlimitcodedis',
-                    'getlocdiscount', 'getproductdiscount', 'gettimediscount', 'gettypeagentoflist',
-                    'gettypecodeagent', 'getuseuser', 'getmaxbuyagent', 'getpercentuser',
-                    'setpercentage', 'remove-Discount', 'remove-Discountsell', 'get_price_code',
-                    'get_price_codesell', 'get_price_Negative', 'Negative_Balance',
+                    'getdiscont', 'gettypeagentoflist',
+                    'getmaxbuyagent', 'getpercentuser',
+                    'setpercentage', 'get_price_Negative', 'Negative_Balance',
                     'getagent', 'getpricecashback', 'stependforaddorder',
                     'getnameproduct', 'add_Balance_all', 'setbanner', 'show_info', 'reject-dec',
                     'get_number_limit',
@@ -527,7 +551,7 @@ final class DashboardAndNavigation
 
                 $settingsSteps = [
                     'getnamepanelconfig', 'getusernameconfig',
-                    'idsupportset', 'get_codesell',
+                    'idsupportset',
                 ];
                 if (in_array($currentStep, $settingsSteps, true)) {
                     \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $textbotlang['Admin']['Back-menu'], $setting_panel, 'HTML');
@@ -558,8 +582,6 @@ final class DashboardAndNavigation
                     "GetPriceexstratime",
                     "GetPricecustomtime",
                     "GetPricecustomvolume",
-                    "get_code",
-                    "get_codesell",
                     "minbalancebulk",
                     "gettypeextra",
                     "gettypeextracustom",

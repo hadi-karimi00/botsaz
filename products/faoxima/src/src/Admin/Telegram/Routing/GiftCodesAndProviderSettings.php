@@ -3,7 +3,7 @@
 namespace Faoxima\Admin\Telegram\Routing;
 
 /**
- * Handler stage. Inherited by value: $CartManage, $MethodUsername, $MethodUsernameRemna, $adminExecution, $adminrulecheck, $backadmin, $datain, $from_id, $getNameCustomKb, $keyboardadmin, $keyboardprotocollist, $optionJovad, $optionMarzban, $pdo, $protocoldata, $shopkeyboard, $textbotlang, $update, $user.
+ * Handler stage. Inherited by value: $CartManage, $MethodUsername, $MethodUsernameRemna, $adminExecution, $adminrulecheck, $backadmin, $datain, $from_id, $getNameCustomKb, $keyboardadmin, $keyboardprotocollist, $optionJovad, $optionMarzban, $pdo, $protocoldata, $textbotlang, $update, $user.
  * Inherited or exported by reference: $adminAction, $adminRouteMatched, $status, $stmt, $text.
  * Returns true to continue the request pipeline, anything else stops it.
  */
@@ -27,7 +27,6 @@ final class GiftCodesAndProviderSettings
         $optionMarzban,
         $pdo,
         $protocoldata,
-        $shopkeyboard,
         &$status,
         &$stmt,
         &$text,
@@ -44,19 +43,7 @@ final class GiftCodesAndProviderSettings
             return true;
         }
 
-        if ($text == "🎁 ساخت کد هدیه" && $adminrulecheck['rule'] == "administrator") {
-            $adminAction = 1;
-        } elseif ($user['step'] == "get_code") {
-            $adminAction = 2;
-        } elseif ($user['step'] == "get_price_code") {
-            $adminAction = 3;
-        } elseif ($user['step'] == "getlimitcodedis") {
-            $adminAction = 4;
-        } elseif ($text == "❌ حذف کد هدیه" && $adminrulecheck['rule'] == "administrator") {
-            $adminAction = 5;
-        } elseif ($user['step'] == "remove-Discount") {
-            $adminAction = 6;
-        } elseif ($text == "🗑 حذف پروتکل" && $adminrulecheck['rule'] == "administrator") {
+        if ($text == "🗑 حذف پروتکل" && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 7;
         } elseif ($user['step'] == "removeprotocol") {
             $adminAction = 8;
@@ -74,6 +61,10 @@ final class GiftCodesAndProviderSettings
             $adminAction = 14;
         } elseif ($user['step'] == "jovad_devices" && !isset($update['callback_query'])) {
             $adminAction = 15;
+        } elseif ($text == "🧩 پلن پیش‌فرض کانکتور" && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 18;
+        } elseif ($user['step'] == "connector_default_plan" && !isset($update['callback_query'])) {
+            $adminAction = 19;
         } elseif (($datain == "cartsetting" || $text == "▶️ بازگشت به منوی تظنیمات کارت") && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 16;
         } elseif ($datain == "cart_manage_inline" || $text == "💳 مدیریت شماره کارت" || preg_match('/^card_list_page_(\d+)$/', $datain, $_clpg_m)) {
@@ -102,7 +93,6 @@ final class GiftCodesAndProviderSettings
             optionMarzban: $optionMarzban ?? null,
             pdo: $pdo ?? null,
             protocoldata: $protocoldata ?? null,
-            shopkeyboard: $shopkeyboard ?? null,
             status: $status,
             stmt: $stmt,
             text: $text,

@@ -42,7 +42,16 @@ final class NavigationFunctionsHelpers
         return $buttons;
     }
 
-    public static function rxBotServiceUsernameButtons(array $services, int $requestedPage, string $callbackPrefix, bool $showNotes, array $pageLabels): array
+    public static function rxBotServiceUsernameButtons(array $services, int $requestedPage, string $callbackPrefix, bool $showNotes, array $pageLabels, string $serviceCallbackPrefix = 'quickview_'): array
+    {
+        [$rows, $pagination] = self::rxBotServiceUsernameButtonRows($services, $requestedPage, $callbackPrefix, $showNotes, $pageLabels, $serviceCallbackPrefix);
+        if ($pagination !== []) {
+            $rows[] = $pagination;
+        }
+        return $rows;
+    }
+
+    public static function rxBotServiceUsernameButtonRows(array $services, int $requestedPage, string $callbackPrefix, bool $showNotes, array $pageLabels, string $serviceCallbackPrefix = 'quickview_', bool $displayPanelUsername = false): array
     {
         $perPage = 5;
         $totalPages = (int) ceil(count($services) / $perPage);
@@ -51,9 +60,13 @@ final class NavigationFunctionsHelpers
         foreach (array_slice($services, ($page - 1) * $perPage, $perPage) as $service) {
             $note = $showNotes && trim((string) ($service['note'] ?? '')) !== '' ? ' | ' . $service['note'] : '';
             $suffix = \Faoxima\Services\Delivery\ServiceDelivery::rxServiceListStatusSuffix($service);
+            $username = (string) ($service['username'] ?? '');
+            if ($displayPanelUsername && !empty($service['Service_location'])) {
+                $username = \Faoxima\Services\Panels\Drivers\Connector::savedPanelUsername((string) $service['Service_location'], $username);
+            }
             $buttons[] = [[
-                'text' => '✨' . (string) ($service['username'] ?? '') . $note . $suffix . '✨',
-                'callback_data' => 'quickview_' . $service['id_invoice'],
+                'text' => '✨' . $username . $note . $suffix . '✨',
+                'callback_data' => $serviceCallbackPrefix . $service['id_invoice'],
             ]];
         }
 
@@ -72,10 +85,7 @@ final class NavigationFunctionsHelpers
                 '_rxcolor' => 'subscription_list:next',
             ];
         }
-        if ($pagination !== []) {
-            $buttons[] = $pagination;
-        }
-        return $buttons;
+        return [$buttons, $pagination];
     }
 
     public static function rxBotResetPendingTransfer($pdo, $fromId, array &$user): void

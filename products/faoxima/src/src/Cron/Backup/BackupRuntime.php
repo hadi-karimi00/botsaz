@@ -4,6 +4,7 @@ namespace Faoxima\Cron\Backup;
 
 use PDO;
 use CURLFile;
+use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
@@ -78,7 +79,6 @@ final class BackupRuntime
             E_USER_ERROR => 'USER_ERROR',
             E_USER_WARNING => 'USER_WARNING',
             E_USER_NOTICE => 'USER_NOTICE',
-            E_STRICT => 'STRICT',
             E_RECOVERABLE_ERROR => 'RECOVERABLE_ERROR',
             E_DEPRECATED => 'DEPRECATED',
             E_USER_DEPRECATED => 'USER_DEPRECATED',
@@ -154,6 +154,8 @@ final class BackupRuntime
         $closeCode = @proc_close($process);
         if ($exitCode === 0 && $closeCode !== 0 && $closeCode !== -1) {
             $exitCode = $closeCode;
+        } elseif ($exitCode < 0 && $closeCode > 0) {
+            $exitCode = $closeCode;
         }
         return $exitCode;
     }
@@ -211,62 +213,124 @@ final class BackupRuntime
         if ($deadline === null) {
             $deadline = microtime(true) + 240;
         }
+        $partPath = $filePath . '.tmp';
+        $handle = false;
+        $dump = null;
         try {
-            $handle = @fopen($filePath, 'w');
+            $dump = self::openStreamingConnection();
+            $unbuffered = $dump instanceof PDO;
+            if (!$unbuffered) {
+                $dump = $pdo;
+            }
+            $handle = @fopen($partPath, 'w');
             if ($handle === false) {
-                self::logMessage('ERROR', 'Unable to open dump file for writing', ['file' => $filePath]);
+                self::logMessage('ERROR', 'Unable to open dump file for writing', ['file' => $partPath]);
                 return false;
             }
+            $write = static function ($handle, string $chunk): void {
+                if ($chunk !== '' && @fwrite($handle, $chunk) !== strlen($chunk)) {
+                    throw new RuntimeException('backup_write_failed');
+                }
+            };
             $header = sprintf("-- Database: `%s`\n-- Generated at: %s\n\nSET FOREIGN_KEY_CHECKS=0;\n\n", $databaseName, date('c'));
-            fwrite($handle, $header);
-            $tablesStmt = $pdo->query('SHOW TABLES');
-            $tableCount = 0;
-            while ($tableRow = $tablesStmt->fetch(PDO::FETCH_NUM)) {
+            $write($handle, $header);
+            $tablesStmt = $dump->query('SHOW TABLES');
+            $tableNames = $tablesStmt->fetchAll(PDO::FETCH_COLUMN, 0);
+            $tablesStmt->closeCursor();
+            $tablesStmt = null;
+            foreach ($tableNames as $tableName) {
                 if (microtime(true) >= $deadline) {
                     throw new RuntimeException('backup_deadline_exceeded');
                 }
-                $tableName = $tableRow[0];
-                $tableCount++;
-                $createStmt = $pdo->query("SHOW CREATE TABLE `{$tableName}`");
+                $tableName = (string) $tableName;
+                $createStmt = $dump->query("SHOW CREATE TABLE `{$tableName}`");
                 $createData = $createStmt->fetch(PDO::FETCH_ASSOC);
+                $createStmt->closeCursor();
+                $createStmt = null;
                 if (!isset($createData['Create Table'])) {
                     continue;
                 }
-                fwrite($handle, "DROP TABLE IF EXISTS `{$tableName}`;\n");
-                fwrite($handle, $createData['Create Table'] . ";\n\n");
-                $dataStmt = $pdo->query("SELECT * FROM `{$tableName}`");
+                $write($handle, "DROP TABLE IF EXISTS `{$tableName}`;\n");
+                $write($handle, $createData['Create Table'] . ";\n\n");
+                $dataStmt = $dump->query("SELECT * FROM `{$tableName}`");
                 $rowCount = 0;
+                $columnSql = null;
                 while ($row = $dataStmt->fetch(PDO::FETCH_ASSOC)) {
                     if (($rowCount % 100) === 0 && microtime(true) >= $deadline) {
                         throw new RuntimeException('backup_deadline_exceeded');
                     }
                     $rowCount++;
-                    $columns = [];
+                    if ($columnSql === null) {
+                        $columns = [];
+                        foreach ($row as $column => $unused) {
+                            $columns[] = '`' . str_replace('`', '``', $column) . '`';
+                        }
+                        $columnSql = implode(', ', $columns);
+                    }
                     $values = [];
-                    foreach ($row as $column => $value) {
-                        $columns[] = '`' . str_replace('`', '``', $column) . '`';
+                    foreach ($row as $value) {
                         if ($value === null) {
                             $values[] = 'NULL';
                         } else {
                             $values[] = $pdo->quote($value);
                         }
                     }
-                    $insertLine = sprintf(
+                    $write($handle, sprintf(
                         "INSERT INTO `%s` (%s) VALUES (%s);\n",
                         $tableName,
-                        implode(', ', $columns),
+                        $columnSql,
                         implode(', ', $values)
-                    );
-                    fwrite($handle, $insertLine);
+                    ));
                 }
-                fwrite($handle, "\n");
+                $dataStmt->closeCursor();
+                $dataStmt = null;
+                $write($handle, "\n");
             }
-            fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
-            fclose($handle);
+            $write($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
+            if (!@fflush($handle)) {
+                throw new RuntimeException('backup_write_failed');
+            }
+            $closed = @fclose($handle);
+            $handle = false;
+            if (!$closed || !@rename($partPath, $filePath)) {
+                throw new RuntimeException('backup_finalize_failed');
+            }
             return true;
         } catch (Throwable $throwable) {
             self::logException($throwable, ['function' => 'createSqlDump', 'database' => $databaseName]);
+            if ($handle !== false) {
+                @fclose($handle);
+            }
+            @unlink($partPath);
             return false;
+        } finally {
+            $dump = null;
+        }
+    }
+
+    private static function openStreamingConnection(): ?PDO
+    {
+        $dsn = $GLOBALS['dsn'] ?? null;
+        if (!is_string($dsn) || trim($dsn) === '') {
+            return null;
+        }
+        $options = isset($GLOBALS['options']) && is_array($GLOBALS['options']) ? $GLOBALS['options'] : [];
+        $options[PDO::ATTR_PERSISTENT] = false;
+        $options[PDO::ATTR_ERRMODE] = PDO::ERRMODE_EXCEPTION;
+        $bufferedKey = defined('Pdo\Mysql::ATTR_USE_BUFFERED_QUERY')
+            ? \Pdo\Mysql::ATTR_USE_BUFFERED_QUERY
+            : (defined('PDO::MYSQL_ATTR_USE_BUFFERED_QUERY') ? \PDO::MYSQL_ATTR_USE_BUFFERED_QUERY : null);
+        if ($bufferedKey === null) {
+            return null;
+        }
+        $options[$bufferedKey] = false;
+        try {
+            return function_exists('rx_connect_pdo')
+                ? rx_connect_pdo($dsn, (string) ($GLOBALS['usernamedb'] ?? ''), (string) ($GLOBALS['passworddb'] ?? ''), $options)
+                : new PDO($dsn, (string) ($GLOBALS['usernamedb'] ?? ''), (string) ($GLOBALS['passworddb'] ?? ''), $options);
+        } catch (Throwable $e) {
+            self::logMessage('WARNING', 'createSqlDump: streaming connection unavailable, using shared connection', ['error' => $e->getMessage()]);
+            return null;
         }
     }
 
@@ -386,7 +450,7 @@ final class BackupRuntime
         if ($ok) {
             $done = $pdo->prepare("UPDATE cron_backup_delivery SET state = 'sent', last_error = NULL, next_attempt_at = 0, updated_at = NOW() WHERE id = ? AND state = 'sending'");
             $done->execute([$id]);
-            if (is_file($filePath)) {
+            if ($done->rowCount() === 1 && is_file($filePath)) {
                 @unlink($filePath);
             }
             return 'sent';
@@ -425,19 +489,8 @@ final class BackupRuntime
         try {
             $expire = $pdo->prepare("UPDATE cron_backup_delivery SET state = 'failed', next_attempt_at = 0, last_error = 'catchup_window_elapsed', updated_at = NOW() WHERE state = 'pending' AND occurrence < ?");
             $expire->execute([$now - \Faoxima\Cron\Runtime\TaskState::rx_cron_catchup_seconds()]);
-            $old = $pdo->prepare("SELECT id, file_path FROM cron_backup_delivery WHERE state IN ('sent','failed','superseded') AND updated_at < FROM_UNIXTIME(?) LIMIT 100");
+            $old = $pdo->prepare("DELETE FROM cron_backup_delivery WHERE state IN ('sent','failed','superseded') AND updated_at < FROM_UNIXTIME(?) LIMIT 100");
             $old->execute([$now - 2592000]);
-            $oldIds = [];
-            foreach ($old->fetchAll(PDO::FETCH_ASSOC) as $oldRow) {
-                $oldPath = (string) ($oldRow['file_path'] ?? '');
-                if ($oldPath !== '' && is_file($oldPath) && preg_match('/^backup-[0-9]+-[a-f0-9]+\.zip$/', basename($oldPath))) {
-                    @unlink($oldPath);
-                }
-                $oldIds[] = (int) $oldRow['id'];
-            }
-            if ($oldIds) {
-                $pdo->exec('DELETE FROM cron_backup_delivery WHERE id IN (' . implode(',', $oldIds) . ')');
-            }
             $stale = $pdo->prepare("UPDATE cron_backup_delivery SET state = 'uncertain', next_attempt_at = ?, last_error = 'delivery_interrupted', updated_at = NOW() WHERE state = 'sending' AND updated_at < FROM_UNIXTIME(?)");
             $stale->execute([$now + 300, $now - 600]);
             $stmt = $pdo->prepare("SELECT * FROM cron_backup_delivery WHERE state = 'pending' AND attempts < 5 AND next_attempt_at <= ? ORDER BY id ASC LIMIT 3");
@@ -462,5 +515,58 @@ final class BackupRuntime
             }
         }
         return $stats;
+    }
+
+    public static function pruneArchives(PDO $pdo, string $runtimeDir, float $deadline): void
+    {
+        $deadline = min($deadline, microtime(true) + 2);
+        if (microtime(true) >= $deadline) {
+            return;
+        }
+        $orphanCutoff = time() - 86400;
+        try {
+            if ($pdo->inTransaction()) {
+                return;
+            }
+            $lookup = $pdo->prepare("SELECT state, file_path FROM cron_backup_delivery WHERE occurrence = ? AND file_path <> ''");
+            if ($lookup === false) {
+                return;
+            }
+            foreach (new FilesystemIterator($runtimeDir) as $file) {
+                if (microtime(true) >= $deadline) {
+                    break;
+                }
+                $name = $file->getFilename();
+                if (!preg_match('/^backup-([0-9]+)-[a-f0-9]+\.zip$/D', $name, $parts) || $file->isLink() || !$file->isFile()) {
+                    continue;
+                }
+                if (!$lookup->execute([$parts[1]])) {
+                    break;
+                }
+                $rows = $lookup->fetchAll(PDO::FETCH_ASSOC);
+                if ($lookup->errorCode() !== '00000') {
+                    break;
+                }
+
+                $sent = false;
+                foreach ($rows as $row) {
+                    // Match the archive name even after a change to the installation path.
+                    $registeredName = basename(str_replace('\\', '/', $row['file_path']));
+                    if (strcasecmp($registeredName, $name) !== 0) {
+                        continue;
+                    }
+                    if ($row['state'] !== 'sent') {
+                        continue 2;
+                    }
+                    $sent = true;
+                }
+                $modified = $file->getMTime();
+                if ($sent || ($modified !== false && $modified <= $orphanCutoff)) {
+                    @unlink($file->getPathname());
+                }
+            }
+        } catch (Throwable $e) {
+            self::logException($e, ['function' => 'pruneArchives']);
+        }
     }
 }

@@ -35,15 +35,16 @@ final class BotRuntime
         $text = '<b>' . $escape(\Faoxima\Payments\Gateways\Tetraminator\Client::displayName()) . "</b>\n\n" . $status
             . "\n" . \Faoxima\Telegram\Support\MessageTemplates::get('payment_tetraminator_line_tracking', ['order_id' => $orderId])
             . "\n" . \Faoxima\Telegram\Support\MessageTemplates::get('payment_tetraminator_line_amount', ['amount' => number_format((int) $report['price'])]);
-        $rows = [];
+        $buttons = [];
         if (\Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::linkAvailable($report)) {
-            $rows[] = [rx_payment_button('tetraminator', 'continue_link', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_continue'), 'url' => \Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::paymentUrl($report)])];
+            $buttons['continue_link'] = rx_payment_button('tetraminator', 'continue_link', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_continue'), 'url' => \Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::paymentUrl($report)]);
         }
-        $rows[] = [rx_payment_button('tetraminator', 'check_status', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_check_status'), 'callback_data' => 'tm_view_' . $orderId])];
+        $buttons['check_status'] = rx_payment_button('tetraminator', 'check_status', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_check_status'), 'callback_data' => 'tm_view_' . $orderId]);
         if ((int) ($report['tetraminator_abandoned_at'] ?? 0) === 0 && in_array($localStatus, ['unpaid', 'pending', 'waiting', 'expire', 'cancelled'], true) && strtolower((string) ($report['tetraminator_status'] ?? '')) !== 'paid') {
-            $rows[] = [rx_payment_button('tetraminator', 'cancel_transaction', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_cancel_new'), 'callback_data' => 'tm_cancel_' . $orderId])];
+            $buttons['cancel_transaction'] = rx_payment_button('tetraminator', 'cancel_transaction', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_cancel_new'), 'callback_data' => 'tm_cancel_' . $orderId]);
         }
-        $rows[] = [rx_payment_button('tetraminator', 'pending_list', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_pending_list'), 'callback_data' => 'tpc_list'])];
+        $buttons['pending_list'] = rx_payment_button('tetraminator', 'pending_list', ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_pending_list'), 'callback_data' => 'tpc_list']);
+        $rows = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('tetraminator_followup', $buttons, [['continue_link'], ['check_status'], ['cancel_transaction'], ['pending_list']]);
         return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE)];
     }
 
@@ -79,25 +80,44 @@ final class BotRuntime
         }
     }
 
-    public static function tetraminatorBotGuard($userId): bool
+    public static function tetraminatorBotGuard($userId, ?int $retryMessageId = null, string $retry = '', array $user = []): bool
     {
         global $pdo, $setting;
+        $orderId = '';
+        $keyboard = json_encode(['inline_keyboard' => [[
+            rx_payment_button('tetraminator', 'check_status', [
+                'text' => \Faoxima\Telegram\Support\MessageTemplates::plain('payment_btn_tetraminator_check_status'),
+                'callback_data' => 'tm_check_active',
+            ]),
+        ]]], JSON_UNESCAPED_UNICODE);
+
         if (!\Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::holdUserLock($pdo, $userId, 5)) {
-            sendmessage($userId, \Faoxima\Telegram\Support\MessageTemplates::get('payment_tetraminator_processing'), null, 'HTML');
-            return false;
+            $notice = \Faoxima\Telegram\Support\MessageTemplates::get('payment_tetraminator_processing');
+        } else {
+            $blocking = \Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::resolveBlockingInvoice($pdo, $setting, $userId);
+            if ($blocking === null) {
+                if ($retryMessageId !== null) {
+                    Editmessagetext($userId, $retryMessageId, \Faoxima\Telegram\Support\MessageTemplates::get('payment_tetraminator_active_invoice_cleared'), json_encode(['inline_keyboard' => []]), 'HTML');
+                }
+                return true;
+            }
+
+            $orderId = (string) ($blocking['report']['id_order'] ?? '');
+            if ($orderId === '') {
+                $notice = \Faoxima\Telegram\Support\MessageTemplates::get('payment_tetraminator_active_invoice_lookup_failed');
+            } else {
+                \Faoxima\Telegram\Support\OpenInvoiceNotice::show($pdo, $userId, $retryMessageId, $blocking['report'], $retry, \Faoxima\Telegram\Support\OpenInvoiceNotice::context($user));
+                return false;
+            }
         }
-        $blocking = \Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::resolveBlockingInvoice($pdo, $setting, $userId);
-        if ($blocking === null) {
-            return true;
+
+        $mediaSent = $orderId !== '' && \Faoxima\Telegram\Media\EventMedia::finalizingStatus($blocking['report']);
+        $response = $retryMessageId === null
+            ? sendmessage($userId, $notice, $keyboard, 'HTML')
+            : \Faoxima\Payments\Settlement\PendingInvoices::renderAfterMedia($userId, $retryMessageId, $notice, $keyboard, $orderId, $mediaSent);
+        if ($orderId !== '') {
+            \Faoxima\Payments\Settlement\PendingInvoices::updatePaymentMessageId($response, $orderId);
         }
-        $notice = \Faoxima\Telegram\Support\MessageTemplates::get(!empty($blocking['ambiguous']) ? 'payment_tetraminator_active_invoice_unverifiable' : 'payment_tetraminator_active_invoice_blocked');
-        if (!empty($blocking['lookup_failed']) || empty($blocking['report']['id_order'])) {
-            sendmessage($userId, $notice, null, 'HTML');
-            return false;
-        }
-        $view = self::tetraminatorBotPaymentView($blocking['report']);
-        $messageId = sendmessage($userId, $notice . "\n\n" . $view['text'], $view['keyboard'], 'HTML');
-        \Faoxima\Payments\Settlement\PendingInvoices::updatePaymentMessageId($messageId, (string) $blocking['report']['id_order']);
         return false;
     }
 

@@ -10,7 +10,7 @@ SLUG = "u-0badc0de"
 async def main() -> None:
     c = ProvisionerClient()
     payload = {
-        "slug": SLUG, "image": "botsaz/faoxima:1.3.6-57d3a74",
+        "slug": SLUG, "image": "botsaz/faoxima:1.4.1-0112fa6",
         "delivery_mode": "polling", "domain": None,
         "bot_token": "111111:FAKE-TOKEN-FOR-PROVISIONER-TEST-ONLY",
         "admin_telegram_id": 9223498710,

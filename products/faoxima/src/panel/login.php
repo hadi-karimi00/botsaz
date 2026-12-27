@@ -72,6 +72,7 @@ unset($adminWebPage);
     <title>ورود به پنل مدیریت | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=toman75">
     <link rel="stylesheet" href="css/ads.css?v=adtheme112">
+    <link rel="stylesheet" href="css/seasonal.css?v=xmas5">
     <style>
         [data-theme="dark"] .login-page .login-card {
             background: radial-gradient(ellipse at 0% 0%, var(--accent-soft), transparent 65%), var(--surface-1);
@@ -80,6 +81,7 @@ unset($adminWebPage);
 <script src="js/theme.js?v=dark62" defer>
 
 </script>
+<script src="js/seasonal.js?v=xmas5" defer></script>
 </head>
 <body class="login-page">
 
@@ -164,7 +166,7 @@ unset($adminWebPage);
             <p class="text-muted" style="text-align:center; font-size:11px; margin-top:14px; direction:ltr; font-family:'JetBrains Mono',monospace;">
                 <?php
                     $__loginVer = trim((string)@file_get_contents(__DIR__ . '/../version'));
-                    if ($__loginVer === '') $__loginVer = '1.3.5';
+                    if ($__loginVer === '') $__loginVer = '1.4.0';
                     echo 'v' . htmlspecialchars(ltrim($__loginVer, 'vV'), ENT_QUOTES, 'UTF-8');
                 ?>
             </p>

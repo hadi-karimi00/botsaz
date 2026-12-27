@@ -67,7 +67,10 @@ final class ManualReview
         if (in_array($status, ['reject', 'expire', 'cancelled'], true)) {
             return ['ok' => false, 'reason' => 'already_final', 'report' => $report];
         }
-        if (in_array($status, ['processing', 'reconciling'], true)) {
+        if ($status === 'reconciling') {
+            return ['ok' => false, 'reason' => 'fulfillment_reconciling', 'report' => $report];
+        }
+        if ($status === 'processing') {
             return ['ok' => false, 'reason' => 'processing', 'report' => $report];
         }
         if ($status === 'manual_review') {
@@ -123,7 +126,8 @@ final class ManualReview
                     'claim' => $claimStatus,
                 ]);
             }
-            return ['ok' => false, 'reason' => 'processing', 'report' => self::receiptGet($runtimePdo, $orderId, false)];
+            $reason = $claimStatus === 'requires_reconciliation' ? 'fulfillment_reconciling' : 'processing';
+            return ['ok' => false, 'reason' => $reason, 'report' => self::receiptGet($runtimePdo, $orderId, false)];
         }
         if ($claimStatus === 'manual_review') {
             return ['ok' => false, 'reason' => 'manual_review', 'report' => self::receiptGet($runtimePdo, $orderId, false)];
@@ -163,12 +167,14 @@ final class ManualReview
                 return ['ok' => false, 'reason' => 'already_paid', 'report' => self::receiptGet($runtimePdo, $orderId, false)];
             }
             if ($settle === 'manual_review') {
-                return ['ok' => false, 'reason' => 'manual_review', 'report' => self::receiptGet($runtimePdo, $orderId, false)];
+                $failureReason = 'manual_review';
+            } elseif ($settle === 'reconciling' || $settle === 'error') {
+                $failureReason = 'fulfillment_reconciling';
+            } else {
+                $failureReason = 'fulfillment_failed';
             }
-            if ($settle === 'reconciling' || $settle === 'error') {
-                return ['ok' => false, 'reason' => 'fulfillment_reconciling', 'report' => self::receiptGet($runtimePdo, $orderId, false)];
-            }
-            return ['ok' => false, 'reason' => 'fulfillment_failed', 'report' => self::receiptGet($runtimePdo, $orderId, false)];
+            return ['ok' => false, 'reason' => $failureReason, 'fulfillment_reason' => (string) ($runResult['reason'] ?? ''),
+                'report' => self::receiptGet($runtimePdo, $orderId, false)];
         }
 
         $finalReport = self::receiptGet($runtimePdo, $orderId, false);
@@ -251,6 +257,9 @@ final class ManualReview
                 . "⚜️ نام کاربری: @{$balanceUser['username']}\n"
                 . "💎 موجودی بعد از تایید : {$balanceFmt}\n"
                 . "💸 مبلغ پرداختی: {$formatPriceCart} تومان\n";
+            if ($typePay[0] === 'getconfigafterpay' && ($run['result']['panel_responded'] ?? false) === true) {
+                $textConfirm .= "🟢 پنل پاسخ داد و اشتراک ساخته شد.\n";
+            }
             \Faoxima\Payments\Receipts\ReceiptActions::rxReceiptSyncTelegram($finalReport, $textConfirm, $confirmKb);
         }
 

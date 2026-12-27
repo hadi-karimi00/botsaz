@@ -94,7 +94,8 @@ final class ReviewQueries
         }
         $state = (string) ($csp['state'] ?? '');
         $expired = \Faoxima\Payments\Receipts\ReceiptOrders::paymentIsExpired($csp, $report);
-        if ($state !== 'open' && !($expired && in_array($state, ['review', 'closed'], true))) {
+        $heldForSupport = $state === 'review' && ($csp['resolution_note'] ?? null) === ReceiptOrders::GATEWAY_DISABLED;
+        if ($state !== 'open' && !$heldForSupport && !($expired && in_array($state, ['review', 'closed'], true))) {
             return 'order_state_' . $state;
         }
         if ($state === 'closed' && !$expired) {
@@ -106,6 +107,15 @@ final class ReviewQueries
         if ($csp['deposit_id'] !== null) {
             return 'order_has_deposit';
         }
+        if (!GatewayScope::available($runtimePdo) || GatewayScope::unresolved($runtimePdo, $orderId, $depositId > 0 ? $depositId : null)) {
+            return 'gateway_unknown';
+        }
+        if ($depositId > 0) {
+            $depositScope = GatewayScope::depositScope($runtimePdo, $depositId);
+            if ($depositScope !== null && $depositScope !== (string) ($csp['scope'] ?? RX_SBV_SCOPE)) {
+                return 'scope_mismatch';
+            }
+        }
         $allowed = $expired ? ['Unpaid', 'waiting', 'pending', 'expire'] : ['Unpaid', 'waiting', 'pending'];
         if (!in_array($status, $allowed, true)) {
             return 'not_eligible';
@@ -115,7 +125,10 @@ final class ReviewQueries
 
     public static function reportCandidates($runtimePdo, int $depositId, int $limit = 8, int $page = 0, ?string $orderId = null): array
     {
-        $deposit = \Faoxima\Payments\Receipts\ReceiptOrders::deposit($runtimePdo, $depositId);
+        if (GatewayScope::unresolved($runtimePdo, null, $depositId)) {
+            return ['ok' => false, 'rows' => [], 'active' => [], 'expired' => [], 'has_more' => false, 'blocked' => 'gateway_unknown'];
+        }
+        $deposit =\Faoxima\Payments\Receipts\ReceiptOrders::deposit($runtimePdo, $depositId);
         $pdo = \Faoxima\Payments\Receipts\Settings::pdo($runtimePdo);
         if (!is_array($deposit) || $pdo === null || $deposit['amount_rial'] === null) {
             return ['ok' => false, 'rows' => [], 'active' => [], 'expired' => [], 'has_more' => false];
@@ -135,14 +148,17 @@ final class ReviewQueries
                 $eventAt = $eventSec;
             }
         }
-        $rangeToman = \Faoxima\Payments\Receipts\Settings::suggestionRangeToman($runtimePdo);
+        $depositScope = (string) ($deposit['scope'] ?? RX_SBV_SCOPE);
+        $rangeToman = GatewayScope::suggestionRangeToman($runtimePdo, $depositScope);
         $rangeRial = $rangeToman * 10;
         $principalLow = max(0, $amountToman - $rangeToman);
         $principalHigh = $amountToman + $rangeToman;
         $payableLow = max(0, $amountRial - $rangeRial);
         $payableHigh = $amountRial + $rangeRial;
         $from = $eventAt - 86400;
-        $to = $eventAt;
+        $eventWindow = \Faoxima\Payments\Receipts\RangeMatching::eventWindow($deposit);
+        $eventHiMs = $eventWindow !== null ? (int) $eventWindow['hi'] : $eventAt * 1000 + 999;
+        $createdMsExpr = \Faoxima\Payments\Receipts\Settings::hasCreatedAtMs($runtimePdo) ? 'COALESCE(csp.created_at_ms, csp.created_at * 1000)' : 'csp.created_at * 1000';
         $limit = max(1, min(30, $limit));
         $page = max(0, $page);
         $now = time();
@@ -151,17 +167,18 @@ final class ReviewQueries
                    JOIN Payment_report pr ON pr.id_order = csp.id_order
                    LEFT JOIN user u ON u.id = csp.id_user
                   WHERE csp.deposit_id IS NULL
+                    AND csp.scope = ?" . (GatewayScope::isBlufox($depositScope) ? " AND pr.Payment_Method = 'blufox'" : '') . "
                     AND csp.state IN ('open', 'review', 'closed')
                     AND (csp.state <> 'closed' OR csp.resolution IS NULL OR csp.resolution = '' OR csp.resolution = 'expired')
                     AND pr.payment_Status IN ('Unpaid', 'waiting', 'pending', 'expire')
                     AND COALESCE(pr.direct_payment_done, 0) = 0
-                    AND csp.created_at BETWEEN ? AND ?
+                    AND csp.created_at >= ? AND " . $createdMsExpr . " <= ?
                     AND (csp.principal_toman BETWEEN ? AND ? OR csp.payable_rial BETWEEN ? AND ?)
                     AND NOT EXISTS (SELECT 1 FROM payment_fulfillment pf WHERE pf.id_order = csp.id_order AND (pf.state = 'completed' OR (pf.state IN ('claimed', 'applying', 'reconciling') AND COALESCE(pf.lease_expires_at, 0) > ?)))";
             if ($orderId !== '') {
                 $base .= " AND csp.id_order = ?";
             }
-            $params = [$from, $to, $principalLow, $principalHigh, $payableLow, $payableHigh, $now];
+            $params = [$depositScope, $from, $eventHiMs, $principalLow, $principalHigh, $payableLow, $payableHigh, $now];
             if ($orderId !== '') {
                 $params[] = $orderId;
             }
@@ -222,12 +239,13 @@ final class ReviewQueries
             return $empty;
         }
         $csp = $summary['csp'];
-        $rangeToman = \Faoxima\Payments\Receipts\Settings::suggestionRangeToman($runtimePdo);
+        $orderScope = (string) ($csp['scope'] ?? RX_SBV_SCOPE);
+        $rangeToman = GatewayScope::suggestionRangeToman($runtimePdo, $orderScope);
         $rangeRial = $rangeToman * 10;
         $payable = (int) $csp['payable_rial'];
         $principal = (int) $csp['principal_toman'];
-        $createdAt = (int) $csp['created_at'];
-        $eventExpr = "CASE WHEN d.received_at_ms IS NOT NULL AND d.received_at_ms > 0 AND (d.received_at_ms / 1000) <= d.stored_at + " . RX_SBV_DEVICE_SKEW . " AND (d.received_at_ms / 1000) >= d.stored_at - 604800 THEN (d.received_at_ms / 1000) ELSE d.stored_at END";
+        $createdAtMs = (int) \Faoxima\Payments\Receipts\RangeMatching::creationWindow($csp)['lo'];
+        $eventExpr = "CASE WHEN d.received_at_ms IS NOT NULL AND d.received_at_ms > 0 AND d.received_at_ms <= (d.stored_at + " . RX_SBV_DEVICE_SKEW . ") * 1000 AND d.received_at_ms >= (d.stored_at - 604800) * 1000 THEN d.received_at_ms ELSE d.stored_at * 1000 END";
         $base = " FROM card_sms_deposit d
                   WHERE d.state IN ('unmatched', 'ambiguous', 'late')
                     AND d.is_test = 0
@@ -240,17 +258,19 @@ final class ReviewQueries
         if ($depositId !== null) {
             $base .= " AND d.id = ?";
         }
+        $base .= " AND d.scope = ?";
         $params = [
             max(0, $payable - $rangeRial),
             $payable + $rangeRial,
             max(0, ($principal - $rangeToman) * 10),
             ($principal + $rangeToman) * 10,
-            $createdAt,
-            $createdAt + 86400,
+            $createdAtMs,
+            $createdAtMs + 86400000,
         ];
         if ($depositId !== null) {
             $params[] = $depositId;
         }
+        $params[] = $orderScope;
         $page = max(0, $page);
         try {
             $count = $pdo->prepare('SELECT COUNT(*)' . $base);

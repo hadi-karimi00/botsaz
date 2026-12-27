@@ -68,6 +68,9 @@ final class CheckoutRuntime
 
     public static function rx_ck_text(string $key, string $default): string
     {
+        if (\Faoxima\Telegram\Support\MessageTemplates::has($key)) {
+            return \Faoxima\Telegram\Support\MessageTemplates::template($key);
+        }
         if (method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_textbot_get')) {
             return (string) \Faoxima\Telegram\Support\Texts::faoxima_textbot_get($key, $default);
         }
@@ -76,36 +79,33 @@ final class CheckoutRuntime
 
     public static function rx_ck_choice_text(array $preview): string
     {
-        $lines = [];
-        $lines[] = self::rx_ck_text('dyn_ck_title', '🧾 <b>پرداخت سفارش</b>');
-        $lines[] = '';
-        $lines[] = '💰 ' . self::rx_ck_text('dyn_ck_final_price', 'قیمت نهایی') . ': <b>' . self::rx_ck_money($preview['final_price']) . '</b> تومان';
-        $lines[] = '💎 ' . self::rx_ck_text('dyn_ck_recorded_balance', 'موجودی کیف پول') . ': ' . self::rx_ck_money($preview['recorded_balance']) . ' تومان';
-        $lines[] = '✅ ' . self::rx_ck_text('dyn_ck_available', 'موجودی قابل استفاده') . ': ' . self::rx_ck_money($preview['available_balance']) . ' تومان';
-        $lines[] = '';
-        $lines[] = self::rx_ck_text('dyn_ck_choose', 'آیا می‌خواهید از موجودی کیف پول در این پرداخت استفاده کنید؟');
-        return implode("\n", $lines);
+        return \Faoxima\Telegram\Support\MessageTemplates::get('payment_checkout_choice_body', [
+            'final_price' => self::rx_ck_money($preview['final_price']),
+            'recorded_balance' => self::rx_ck_money($preview['recorded_balance']),
+            'available_balance' => self::rx_ck_money($preview['available_balance']),
+        ], [
+            'title' => self::rx_ck_text('dyn_ck_title', ''),
+            'label_final_price' => self::rx_ck_text('dyn_ck_final_price', ''),
+            'label_recorded_balance' => self::rx_ck_text('dyn_ck_recorded_balance', ''),
+            'label_available' => self::rx_ck_text('dyn_ck_available', ''),
+            'choose' => self::rx_ck_text('dyn_ck_choose', ''),
+        ]);
     }
 
     public static function rx_ck_summary_text(array $preview, string $choice): string
     {
         $amounts = $choice === 'use' ? $preview['use_wallet'] : $preview['no_wallet'];
-        $lines = [];
-        $lines[] = self::rx_ck_text('dyn_ck_summary_title', '🧾 <b>خلاصه پرداخت</b>');
-        $lines[] = '';
-        $lines[] = '💰 ' . self::rx_ck_text('dyn_ck_final_price', 'قیمت نهایی') . ': <b>' . self::rx_ck_money($preview['final_price']) . '</b> تومان';
-        if ($choice === 'use') {
-            $lines[] = '💼 ' . self::rx_ck_text('dyn_ck_wallet_part', 'سهم کیف پول') . ': <b>' . self::rx_ck_money($amounts['wallet_amount']) . '</b> تومان';
-            $lines[] = '💳 ' . self::rx_ck_text('dyn_ck_external_part', 'مبلغ پرداخت خارجی') . ': <b>' . self::rx_ck_money($amounts['external_amount']) . '</b> تومان';
-            $lines[] = '';
-            $lines[] = self::rx_ck_text('dyn_ck_wallet_note', 'سهم کیف پول تا زمان تأیید پرداخت کسر نمی‌شود و موجودی شما تا آن زمان قابل استفاده است. اگر هنگام تأیید پرداخت موجودی کافی نباشد، مبلغ پرداخت‌شده به کیف پول شما اضافه می‌شود.');
-        } else {
-            $lines[] = '💼 ' . self::rx_ck_text('dyn_ck_wallet_part', 'سهم کیف پول') . ': <b>0</b> تومان';
-            $lines[] = '💳 ' . self::rx_ck_text('dyn_ck_external_part', 'مبلغ پرداخت خارجی') . ': <b>' . self::rx_ck_money($amounts['external_amount']) . '</b> تومان';
-            $lines[] = '';
-            $lines[] = self::rx_ck_text('dyn_ck_no_wallet_note', 'کل مبلغ از طریق روش پرداخت انتخابی دریافت می‌شود و موجودی کیف پول شما تغییری نمی‌کند.');
-        }
-        return implode("\n", $lines);
+        return \Faoxima\Telegram\Support\MessageTemplates::get('payment_checkout_summary_body', [
+            'final_price' => self::rx_ck_money($preview['final_price']),
+            'wallet_amount' => $choice === 'use' ? self::rx_ck_money($amounts['wallet_amount']) : '0',
+            'external_amount' => self::rx_ck_money($amounts['external_amount']),
+        ], [
+            'summary_title' => self::rx_ck_text('dyn_ck_summary_title', ''),
+            'label_final_price' => self::rx_ck_text('dyn_ck_final_price', ''),
+            'label_wallet_part' => self::rx_ck_text('dyn_ck_wallet_part', ''),
+            'label_external_part' => self::rx_ck_text('dyn_ck_external_part', ''),
+            'note' => $choice === 'use' ? self::rx_ck_text('dyn_ck_wallet_note', '') : self::rx_ck_text('dyn_ck_no_wallet_note', ''),
+        ]);
     }
 
     public static function rx_ck_button_style(string $key): ?string
@@ -115,14 +115,17 @@ final class CheckoutRuntime
             global $pdo;
             $saved = [];
             try {
+                $row = null;
                 if ($pdo instanceof PDO) {
                     $stmt = $pdo->query("SELECT keyboard_styles_all FROM setting LIMIT 1");
                     $row = $stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : null;
-                    if (is_array($row) && !empty($row['keyboard_styles_all'])) {
-                        $all = json_decode((string) $row['keyboard_styles_all'], true);
-                        if (is_array($all) && !empty($all['wallet_checkout']) && is_array($all['wallet_checkout'])) {
-                            $saved = array_filter($all['wallet_checkout'], static function ($v) { return $v !== 'default'; });
-                        }
+                } elseif (\Faoxima\Core\Database\Db::runtimeReady()) {
+                    $row = \Faoxima\Core\Database\Db::select('setting', 'keyboard_styles_all', null, null, 'select');
+                }
+                if (is_array($row) && !empty($row['keyboard_styles_all'])) {
+                    $all = json_decode((string) $row['keyboard_styles_all'], true);
+                    if (is_array($all) && !empty($all['wallet_checkout']) && is_array($all['wallet_checkout'])) {
+                        $saved = array_filter($all['wallet_checkout'], static function ($v) { return $v !== 'default'; });
                     }
                 }
             } catch (Throwable $e) {
@@ -183,7 +186,12 @@ final class CheckoutRuntime
             'target' => (string) ($p['target'] ?? ''),
             'final_price' => $p['final_price'],
             'source' => 'bot',
-            'meta' => ['one' => (string) ($p['one'] ?? ''), 'tow' => (string) ($p['tow'] ?? ''), 'four' => (string) ($p['four'] ?? '')],
+            'meta' => [
+                'one' => (string) ($p['one'] ?? ''),
+                'tow' => (string) ($p['tow'] ?? ''),
+                'four' => (string) ($p['four'] ?? ''),
+                'discount_code' => $p['discount_code'] ?? null,
+            ] + (isset($p['auto_discount']) ? ['auto_discount' => $p['auto_discount']] : []),
         ]);
         if ($ck === null) {
             sendmessage($chatId, self::rx_ck_text('dyn_ck_failed', '❌ خطایی در آماده‌سازی پرداخت رخ داد. لطفاً مراحل را دوباره انجام دهید.'), null, 'HTML');
@@ -203,6 +211,7 @@ final class CheckoutRuntime
         \Faoxima\Core\Database\Db::update('user', 'Processing_value_one', (string) ($p['one'] ?? ''), 'id', $chatId);
         \Faoxima\Core\Database\Db::update('user', 'Processing_value_tow', (string) ($p['tow'] ?? ''), 'id', $chatId);
         \Faoxima\Telegram\Navigation\Steps::step('ckw_choice', $chatId);
+        \Faoxima\Telegram\Feedback\Reactions::screen(\Faoxima\Telegram\Feedback\ReactionSections::PAYMENT);
         self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_choice_text($preview), self::rx_ck_bot_choice_keyboard($preview));
         return $ck;
     }
@@ -225,6 +234,7 @@ final class CheckoutRuntime
         }
         $text .= '💳 ' . self::rx_ck_text('dyn_ck_external_part', 'مبلغ پرداخت خارجی') . ': ' . self::rx_ck_money($ck['external_amount']) . " تومان\n\n";
         $text .= (string) ($textbotlang['users']['sell']['None-credit'] ?? self::rx_ck_text('dyn_ck_select_method', 'روش پرداخت را انتخاب کنید:'));
+        \Faoxima\Telegram\Feedback\Reactions::screen(\Faoxima\Telegram\Feedback\ReactionSections::PAYMENT);
         self::rx_ck_bot_show($chatId, $messageId, $text, $step_payment);
     }
 
@@ -240,6 +250,7 @@ final class CheckoutRuntime
         $choice = $m[3] ?? '';
         $ck = self::rx_ck_fetch($checkoutId, $chatId);
         if ($ck === null) {
+            \Faoxima\Telegram\Feedback\Reactions::rejected();
             self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_not_found', '❌ این سفارش دیگر معتبر نیست. لطفاً مراحل را از ابتدا انجام دهید.'), json_encode(['inline_keyboard' => []]));
             return true;
         }
@@ -249,11 +260,13 @@ final class CheckoutRuntime
             if (!empty($res['ok'])) {
                 self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_cancelled', '❌ خرید لغو شد و مبلغی از کیف پول شما کسر نشد.'), json_encode(['inline_keyboard' => []]));
             } else {
+                \Faoxima\Telegram\Feedback\Reactions::rejected();
                 self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_cancel_blocked', '⏳ این سفارش در حال پردازش است و لغو آن ممکن نیست.'), json_encode(['inline_keyboard' => []]));
             }
             return true;
         }
         if (in_array((string) $ck['status'], ['cancelled', 'expired', 'failed', 'completed'], true)) {
+            \Faoxima\Telegram\Feedback\Reactions::rejected();
             self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_not_found', '❌ این سفارش دیگر معتبر نیست. لطفاً مراحل را از ابتدا انجام دهید.'), json_encode(['inline_keyboard' => []]));
             return true;
         }
@@ -270,6 +283,7 @@ final class CheckoutRuntime
                 if ($preview !== null && in_array((string) $fresh['status'], ['awaiting_choice', 'confirmed'], true)) {
                     self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_refresh', '⚠️ موجودی شما تغییر کرده است. لطفاً دوباره انتخاب کنید.') . "\n\n" . self::rx_ck_choice_text($preview), self::rx_ck_bot_choice_keyboard($preview));
                 } else {
+                    \Faoxima\Telegram\Feedback\Reactions::rejected();
                     self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_not_found', '❌ این سفارش دیگر معتبر نیست. لطفاً مراحل را از ابتدا انجام دهید.'), json_encode(['inline_keyboard' => []]));
                 }
                 return true;
@@ -290,6 +304,7 @@ final class CheckoutRuntime
                 $preview = self::rx_ck_preview($fresh);
                 self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_refresh', '⚠️ موجودی شما تغییر کرده است. لطفاً دوباره انتخاب کنید.') . "\n\n" . self::rx_ck_choice_text($preview), self::rx_ck_bot_choice_keyboard($preview));
             } else {
+                \Faoxima\Telegram\Feedback\Reactions::rejected();
                 self::rx_ck_bot_show($chatId, $messageId, self::rx_ck_text('dyn_ck_not_found', '❌ این سفارش دیگر معتبر نیست. لطفاً مراحل را از ابتدا انجام دهید.'), json_encode(['inline_keyboard' => []]));
             }
             return true;
@@ -306,7 +321,11 @@ final class CheckoutRuntime
             return true;
         }
         $opKey = $tow . '|' . $one;
-        $ck = self::rx_ck_find_for_key($user['id'], $opKey, ['awaiting_choice', 'confirmed', 'awaiting_payment']);
+        $statuses = ['awaiting_choice', 'confirmed', 'awaiting_payment'];
+        if ($tow === 'getconfigafterpay') {
+            $statuses = array_merge($statuses, ['expired', 'cancelled', 'failed', 'completed', 'resolved_credit']);
+        }
+        $ck = self::rx_ck_find_for_key($user['id'], $opKey, $statuses);
         if ($ck === null) {
             return true;
         }
@@ -318,6 +337,18 @@ final class CheckoutRuntime
         }
         $res = self::rx_ck_validate_payment((string) $ck['checkout_id'], $user['id']);
         if (empty($res['ok'])) {
+            $discountMessage = match ($res['code'] ?? '') {
+                'discount_capacity' => self::rx_ck_text('dyn_ck_discount_capacity', ''),
+                'discount_per_user_limit' => self::rx_ck_text('dyn_ck_discount_per_user_limit', ''),
+                'discount_expired' => self::rx_ck_text('dyn_ck_discount_expired', ''),
+                'discount_inactive', 'discount_not_found' => self::rx_ck_text('dyn_ck_discount_unavailable', ''),
+                default => null,
+            };
+            if ($discountMessage !== null) {
+                sendmessage($user['id'], $discountMessage, $keyboard, 'HTML');
+                \Faoxima\Telegram\Navigation\Steps::step('home', $user['id']);
+                return false;
+            }
             $fresh = self::rx_ck_fetch((string) $ck['checkout_id'], $user['id']);
             if ($fresh !== null && (string) $fresh['status'] === 'awaiting_choice') {
                 $preview = self::rx_ck_preview($fresh);

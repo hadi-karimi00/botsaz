@@ -7,6 +7,8 @@ use Throwable;
 
 final class WalletPurchaseEffects
 {
+    public const REFUND_NOTICE_TTL = 600;
+
     public static function plan(array $settings, array $affiliate, array $user, array $admins, float $price,
         int $invoiceCount, bool $telegram, string $topic, bool $stock): array
     {
@@ -35,16 +37,21 @@ final class WalletPurchaseEffects
         }
     }
 
-    public static function send(PDO $pdo, string $user, string $invoice, string $effect, callable $send): void
+    public static function send(PDO $pdo, string $user, string $invoice, string $effect, callable $send): bool
     {
+        $invoiceStatus = $effect === 'refund' ? 'Unsuccessful' : 'active';
+        $now = time();
+        $sentAt = date('Y/m/d H:i:s', $now);
         $claim = $pdo->prepare("UPDATE service_other effect JOIN invoice i
-            ON i.id_invoice = effect.value AND i.id_user = effect.id_user AND i.Status = 'active'
+            ON i.id_invoice = effect.value AND i.id_user = effect.id_user AND i.Status = ?
             SET effect.status = 'sending', effect.time = ?
             WHERE effect.id_user = ? AND effect.value = ? AND effect.username = ?
-              AND effect.type = 'wallet_purchase_effect' AND effect.status = 'pending'");
-        $claim->execute([date('Y/m/d H:i:s'), $user, $invoice, $effect]);
+              AND effect.type = 'wallet_purchase_effect' AND effect.status = 'pending'
+              AND (effect.username <> 'refund' OR effect.time BETWEEN ? AND ?)");
+        $claim->execute([$invoiceStatus, $sentAt, $user, $invoice, $effect,
+            date('Y/m/d H:i:s', $now - self::REFUND_NOTICE_TTL), $sentAt]);
         if ($claim->rowCount() !== 1) {
-            return;
+            return false;
         }
         try {
             $result = $send();
@@ -55,6 +62,7 @@ final class WalletPurchaseEffects
         }
         $pdo->prepare("UPDATE service_other SET status = ? WHERE id_user = ? AND value = ? AND username = ?
             AND type = 'wallet_purchase_effect' AND status = 'sending'")->execute([$state, $user, $invoice, $effect]);
+        return $state === 'sent';
     }
 
     public static function commission(PDO $pdo, string $user, string $invoice, string $note): ?array

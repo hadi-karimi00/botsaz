@@ -91,10 +91,10 @@ final class RechargeCryptoReceipts
             }
             \Faoxima\Core\Database\Db::update("user", "Processing_value_four", $hashTry, "id", $from_id);
             $photoKb = json_encode([
-                'inline_keyboard' => [
-                    [['text' => '⏭ ارسال بدون عکس (رد شدن)', 'callback_data' => 'rcc_skip_photo']],
-                    [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('common_btn_cancel'),                    'callback_data' => 'rcc_cancel']],
-                ],
+                'inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('crypto_receipt_photo', [
+                    'skip_photo' => ['text' => '⏭ ارسال بدون عکس (رد شدن)', 'callback_data' => 'rcc_skip_photo'],
+                    'cancel' => ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('common_btn_cancel'), 'callback_data' => 'rcc_cancel'],
+                ], [['skip_photo'], ['cancel']]),
             ], JSON_UNESCAPED_UNICODE);
             sendmessage($from_id, $datatextbot['dyn_wallet_ask_receipt_photo'] ?? "📸 <b>عکس رسید/اسکرین‌شات تراکنش</b> را ارسال کنید (اختیاری).\n\nاگر عکسی ندارید، روی دکمه «ارسال بدون عکس» بزنید.", $photoKb, 'HTML');
             \Faoxima\Telegram\Navigation\Steps::step('rcc_photo', $from_id);
@@ -148,7 +148,7 @@ final class RechargeCryptoReceipts
                     $userIdStr, $rccOrderId, $rccNow, $irrStr, $statusManual, $methodLabel,
                     $invoiceMeta, $rccCur, $rccNetwork, $rccCoinFmt, $rccHash, $nowUnix, $rccPhotoId
                 );
-                $rccIns->execute();
+                $rccInserted = $rccIns->execute();
                 $rccIns->close();
             } catch (Throwable $e) {
                 error_log('[recheckcrypto] insert failed: ' . $e->getMessage());
@@ -253,6 +253,9 @@ final class RechargeCryptoReceipts
                 }
             }
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+            if ($rccInserted && $rccPhotoId !== '') {
+                \Faoxima\Telegram\Feedback\Reactions::submissionRecorded();
+            }
             break;
         }
 

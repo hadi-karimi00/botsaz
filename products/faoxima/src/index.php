@@ -17,7 +17,6 @@ try {
     $new_marzban = isset($new_marzban) ? $new_marzban : false;
     ini_set('default_charset', 'UTF-8');
     ini_set('error_log', 'error_log');
-    ini_set('memory_limit', '-1');
     if (!defined('FAOXIMA_LAZY_MYSQLI')) {
         define('FAOXIMA_LAZY_MYSQLI', true);
     }
@@ -49,7 +48,7 @@ try {
     }
 
     $pdo = null;
-    $connect->close();
+    $connect?->close();
 
 } catch (Throwable $__rx_throwable) {
     \Faoxima\Core\Logging\RuntimeLog::throwable('index', $__rx_throwable);

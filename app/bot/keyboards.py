@@ -48,10 +48,10 @@ def render_products(t: dict, products: list[tuple[int, str]]) -> InlineKeyboardM
     return markup(rows)
 
 
-def render_product_card(t: dict, product_id: int) -> InlineKeyboardMarkup:
+def render_product_card(t: dict, product_id: int, trial: bool = True) -> InlineKeyboardMarkup:
     return markup([
         [btn_green(t["btn_install"], f"plan:choose:{product_id}")],
-        [btn_blue(t["btn_demo"], "prod:demo"), btn_blue(t["btn_trial"], f"trial:start:{product_id}")],
+        *([[btn_blue(t["btn_trial"], f"trial:start:{product_id}")]] if trial else []),
         [btn_red(t["btn_back"], "menu:create")],
     ])
 
@@ -66,7 +66,7 @@ def render_plan_choose(t: dict, product_id: int, back_data: str, renew: bool = F
 
 def render_monthly_plans(t: dict, plans: list[tuple[int, int, str]], product_id: int = 1) -> InlineKeyboardMarkup:
     # plans: [(plan_id, months, price_str), ...]
-    rows = [[btn_green(f"{months} ماهه — {price} دلار", f"plan:pick:{pid}")] for pid, months, price in plans]
+    rows = [[btn_green(f"{months} ماهه — {price} تومان", f"plan:pick:{pid}")] for pid, months, price in plans]
     rows.append([btn_red(t["btn_back"], f"plan:choose:{product_id}")])
     return markup(rows)
 
@@ -113,7 +113,7 @@ def render_instance_detail(t: dict, instance_id: int, status: str, can_convert: 
 def render_topup_presets(t: dict, amounts: list[str]) -> InlineKeyboardMarkup:
     rows = []
     for i in range(0, len(amounts), 2):
-        rows.append([btn_green(f"{a} دلار", f"topup:amt:{a}") for a in amounts[i:i + 2]])
+        rows.append([btn_green(f"{int(a):,} تومان", f"topup:amt:{a}") for a in amounts[i:i + 2]])
     rows.append([btn_blue(t["btn_topup_custom"], "topup:custom")])
     rows.append([btn_red(t["btn_back"], "menu:account")])
     return markup(rows)
@@ -129,7 +129,7 @@ def render_payment_admin(t: dict, payment_id: int) -> InlineKeyboardMarkup:
 def render_admin(t: dict) -> InlineKeyboardMarkup:
     return markup([
         [btn_blue("کاربران", "admin:users"), btn_blue("ربات‌های کاربران", "admin:bots")],
-        [btn_blue("جستجوی کاربر یا ربات", "admin:search")],
+        [btn_blue("جستجوی کاربر یا ربات", "admin:search"), btn_blue("ارسال همگانی", "bc:home")],
         [btn_blue(t["btn_pending_payments"], "admin:payments")],
         [btn_blue("فروش، پلن‌ها و تنظیمات", "admin:settings")],
         [btn_blue("سلامت سرویس‌ها", "admin:health"), btn_blue("راهنمای مینی‌اپ", "admin:webapp")],

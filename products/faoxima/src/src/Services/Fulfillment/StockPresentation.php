@@ -112,12 +112,12 @@ final class StockPresentation
     return \Faoxima\Services\Fulfillment\Inventory::nmStockForInvoice($pdo, $invoice);
 }
 
-    public static function nmStockSubLinkForInvoice(array $invoice,array $stock=null){
+    public static function nmStockSubLinkForInvoice(array $invoice,?array $stock=null){
     global $pdo;
     return \Faoxima\Services\Fulfillment\Inventory::nmStockSubLinkForInvoice($pdo, $invoice, $stock);
 }
 
-    public static function nmStockInvoiceText(array $invoice,array $stock=null){
+    public static function nmStockInvoiceText(array $invoice,?array $stock=null){
     $stock=$stock?:self::nmStockForInvoice($invoice);
     $content=is_array($stock)?trim((string)($stock['content']??'')):trim((string)($invoice['user_info']??''));
     $sub=self::nmStockSubLinkForInvoice($invoice,is_array($stock)?$stock:null);
@@ -310,6 +310,7 @@ final class StockPresentation
             try{ \Faoxima\Core\Database\Db::update('invoice','source_panel_code',$panel['code_panel']??'','id_invoice',$invoice['id_invoice']); }catch(Throwable $e){}
             \Faoxima\Services\Fulfillment\DeliveryState::notificationCycleReset($invoice['id_invoice'], array('volume_cycle', 'time_cycle'), array('volume', 'volume_report', 'time', 'time_report'));
             $invoiceNew=array_merge($invoice,['name_product'=>$product['name_product'],'price_product'=>$product['price_product'],'Volume'=>$product['Volume_constraint'],'Service_time'=>$product['Service_time'],'time_sell'=>time(),'user_info'=>$stockNew['content'],'source_panel_code'=>$panel['code_panel']??'']);
+            \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::RENEWAL,$chatId);
             self::nmStockDeliverConfig($stockNew,$invoiceNew,'✅ تمدید سرویس از انبار شبکه‌ملی با موفقیت انجام شد');
             sendmessage($chatId,\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_stock_extend_success','✅ تمدید انباری انجام شد و موجودی انبار یک عدد کم شد.'),$keyboard??null,'HTML');
 
@@ -322,7 +323,7 @@ final class StockPresentation
     return false;
 }
 
-    public static function nmStockDeliverConfig(array $stock, array $invoice, $captionPrefix = '✅ کانفیگ جایگزین از انبار شبکه‌ملی تحویل شد')
+    public static function nmStockDeliverConfig(array $stock, array $invoice, $captionPrefix = '✅ کانفیگ جایگزین از انبار شبکه‌ملی تحویل شد', bool $successMedia = false)
     {
         global $from_id;
         $userId = $invoice['id_user'] ?? $from_id;
@@ -337,6 +338,9 @@ final class StockPresentation
         if ((!is_array($panel)) && !empty($invoice['source_panel_code'])) { $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'code_panel', $invoice['source_panel_code'], 'select'); }
         if (!is_array($panel)) { $panel = null; }
         $deliveryKeyboard = self::nmStockDeliveryKeyboard($content, $invoiceId, $subLink, $panel);
+        if ($successMedia) {
+            $caption = \Faoxima\Telegram\Media\EventMedia::leadDelivery($userId, $invoiceId, $caption);
+        }
         try {
             sendmessage($userId, $caption, $deliveryKeyboard, 'HTML');
             self::nmStockMarkDelivered($stock['id'], $userId, $invoiceId, ['caption' => $captionPrefix]);
@@ -395,7 +399,7 @@ final class StockPresentation
         return $sent;
     }
 
-    public static function nmStockDeliveryKeyboard($content, $invoiceId = '', $subLink = '', array $panel = null)
+    public static function nmStockDeliveryKeyboard($content, $invoiceId = '', $subLink = '', ?array $panel = null)
     {
         $styles = self::nmStockStyles();
         $buttons = [];
@@ -440,7 +444,7 @@ final class StockPresentation
         return json_encode(['inline_keyboard' => $buttons], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
-    public static function nmPanelNationalEnabled(array $panel = null) {
+    public static function nmPanelNationalEnabled(?array $panel = null) {
     return \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($panel);
 }
 

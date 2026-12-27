@@ -44,7 +44,7 @@ async def db(monkeypatch, tmp_path):
             for uid in (1, 2):
                 s.add(User(id=uid, terms_accepted_at=datetime.now(UTC)))
             await s.flush()
-            await wallet.credit(s, 1, Decimal("10"), "topup", "seed")
+            await wallet.credit(s, 1, Decimal("1000000"), "topup", "seed")
             await s.commit()
         yield sessions
     finally:
@@ -82,7 +82,7 @@ async def test_wallet_replay_and_refund(db):
         await instances.finalize_failure(s, inst.id, "failed")
         await instances.finalize_failure(s, inst.id, "failed")
         assert (await instances.finalize_success(s, inst.id, "late")).status == "failed"
-        assert await wallet.get_balance(s, 1) == 9
+        assert await wallet.get_balance(s, 1) == 999999
     assert (await buy(db)).id != inst.id
 
 
@@ -129,7 +129,7 @@ async def test_ownership_expiry_renewal(db):
             await instances.change_plan(s, client, inst.id, 1, 1, "renew")
     client.start.side_effect = None
     async with db.begin() as s:
-        assert await wallet.get_balance(s, 1) == Decimal("9.01")
+        assert await wallet.get_balance(s, 1) == Decimal("801000")
         row = await s.get(Instance, inst.id)
         assert row.status == "suspended" and "grace_until" in row.meta
         row = await instances.change_plan(s, client, inst.id, 1, 1, "renew")
@@ -137,7 +137,7 @@ async def test_ownership_expiry_renewal(db):
         expiry = row.expires_at
         await instances.change_plan(s, client, inst.id, 1, 1, "renew")
         assert row.expires_at == expiry
-        assert await wallet.get_balance(s, 1) == Decimal("8.02")
+        assert await wallet.get_balance(s, 1) == Decimal("602000")
 
 
 @pytest.mark.asyncio
@@ -150,20 +150,20 @@ async def test_hourly(db):
     await billing.billing_tick({})
     await billing.billing_tick({})
     async with db() as s:
-        assert await wallet.get_balance(s, 1) == Decimal("9.99824")
+        assert await wallet.get_balance(s, 1) == Decimal("999700")
 
 
 @pytest.mark.asyncio
 async def test_receipt(db, tmp_path):
     async with db.begin() as s:
-        payment = await payments.create_manual_topup(s, 1, Decimal("5"))
+        payment = await payments.create_manual_topup(s, 1, Decimal("199000"))
         user = await s.get(User, 2)
     api.app.dependency_overrides[api.current_user] = lambda: user
     path = f"/api/topups/{payment.id}/receipt"
     files = {"file": ("receipt.jpg", b"\xff\xd8\xfftest", "image/jpeg")}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://test") as client:
         for amount in ("NaN", "Infinity", "0", "501", "1.000000001"):
-            assert (await client.post("/api/topups/manual", json={"amount_usd": amount})).status_code == 400
+            assert (await client.post("/api/topups/manual", json={"amount_toman": amount})).status_code == 400
         assert (await client.post(path, files=files)).status_code == 409
         assert not list(tmp_path.iterdir())
         async with db() as s:
@@ -219,7 +219,7 @@ async def test_job_reconciliation(db, monkeypatch, tmp_path):
     async with db() as s:
         row = await s.get(Instance, inst.id)
         assert row.status == "running" and row.container_id == "sample"
-        assert await wallet.get_balance(s, 1) == Decimal("9.01")
+        assert await wallet.get_balance(s, 1) == Decimal("801000")
 
 
 @pytest.mark.asyncio
@@ -231,7 +231,7 @@ async def test_failed_install(db):
     client.get_job.return_value = {"status": "failed", "error": "failed setup"}
     assert (await provisioning.install(db, client, inst.id, {})).status == "failed"
     async with db() as s:
-        assert await wallet.get_balance(s, 1) == 10
+        assert await wallet.get_balance(s, 1) == 1000000
 
 
 @pytest.mark.asyncio
@@ -280,6 +280,10 @@ async def test_admin_panel(db, monkeypatch):
             "settings",
             "search",
             "ledger:0:1",
+            "receipts:0:1",
+            "invites:0:1",
+            "product:2",
+            "users:0:1",
             "user:1",
             "bots:0:1",
             "plan:1",
@@ -293,11 +297,11 @@ async def test_admin_panel(db, monkeypatch):
         _, _, st = await admin.view(s, 1, "admin:ask:wallet:2")
         with pytest.raises(instances.InvalidOrder):
             await admin.read_input(s, 1, st, "NaN")
-        _, _, confirmation = await admin.read_input(s, 1, st, "+4.51")
+        _, _, confirmation = await admin.read_input(s, 1, st, "+45100")
         with pytest.raises(instances.InvalidOrder):
             await admin.apply(s, billing.provisioner, 2, confirmation)
         await admin.apply(s, billing.provisioner, 1, confirmation)
-        assert await wallet.get_balance(s, 2) == Decimal("4.51")
+        assert await wallet.get_balance(s, 2) == Decimal("45100")
         for action in ("ban:2", "close:1", f"stop:{inst.id}"):
             _, _, st = await admin.view(s, 1, "admin:ask:" + action)
             await admin.apply(s, billing.provisioner, 1, st)
@@ -320,7 +324,7 @@ async def test_admin_settings_and_search(db, monkeypatch):
         _, buttons, _ = await admin.read_input(s, 1, st, "@fake_bot")
         assert buttons.inline_keyboard[0][0].callback_data == f"admin:bot:{inst.id}"
         for action, value in (
-            ("price:1", "2.50"),
+            ("price:1", "250000"),
             ("grace:0", "10"),
             ("support:0", "@support"),
             (f"extend:{inst.id}", "4"),
@@ -329,7 +333,7 @@ async def test_admin_settings_and_search(db, monkeypatch):
             _, _, confirmation = await admin.read_input(s, 1, st, value)
             await admin.apply(s, billing.provisioner, 1, confirmation)
         await s.flush()
-        assert (await s.get(Plan, 1)).price_usd == Decimal("2.50")
+        assert (await s.get(Plan, 1)).price_toman == Decimal("250000")
         assert await pricing.get_setting(s, "grace_days") == "10"
         assert await pricing.get_setting(s, "support_username") == "@support"
 
@@ -390,7 +394,7 @@ async def test_lost_job_does_not_destroy_a_live_container(db):
     await billing.billing_tick({})
     async with db() as s:
         assert (await s.get(Instance, inst.id)).status == "failed"
-        assert await wallet.get_balance(s, 1) == 10
+        assert await wallet.get_balance(s, 1) == 1000000
 
 
 def test_new_tenant_path_and_router():
@@ -479,3 +483,115 @@ def test_telegram_setup_failures(monkeypatch, failure):
         if failure in ("default_menu", "delayed_menu"):
             assert calls.count("getChatMenuButton") == (3 if failure == "default_menu" else 2)
     assert "deleteWebhook" not in calls
+
+
+@pytest.mark.asyncio
+async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
+    from app.bot import admin, main, rich
+    from app.services import provisioning
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    async with db.begin() as s:
+        user = await s.get(User, 1)
+        catalog = await api.catalog(user)
+        assert [p["version"] for p in catalog] == ["1.4.1", "0.9.5"]
+        assert (await api.me(user))["preset"] == 199000
+        for item in catalog:
+            assert Decimal(item["plans"][0]["price_toman"]) == 199000
+            card = rich.card(main.TEXTS["product_card"].format(title=item["title_fa"], desc=item["desc_fa"],
+                version=item["version"], monthly_from=199000, hourly_rate=300, trial_hours=6))
+            assert any(b.type=="table" for b in card.blocks)
+        plan = await s.get(Plan, catalog[1]["plans"][0]["id"])
+        inst = await instances.create_purchase(s, user_id=1, product_id=plan.product_id, plan=plan,
+            bot_token="fake2", admin_telegram_id=1, bot_username="shop_bot", idempotency_key="order2")
+        assert provisioning.payload(inst, plan)["image"] == api.S.mirza_image
+        _, _, st = await admin.view(s,1,"admin:ask:preset:0")
+        _, _, confirm = await admin.read_input(s,1,st,"۲۵۰٬۰۰۰")
+        await admin.apply(s, billing.provisioner, 1, confirm)
+        plan.price_toman = 221000
+    async with db() as s:
+        await pricing.seed_if_empty(s)
+        assert (await s.get(Plan,plan.id)).price_toman == 221000
+        assert (await api.me(user))["preset"] == 250000
+
+
+@pytest.mark.asyncio
+async def test_broadcast_authorization_pause_and_ban(db, monkeypatch):
+    from app.bot import broadcast
+    from app.db.models import Campaign
+    from types import SimpleNamespace
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    monkeypatch.setattr(broadcast,"SessionFactory",db)
+    client = AsyncMock()
+    client.copy_message.return_value = SimpleNamespace(message_id=321)
+    await broadcast.preview(client,SimpleNamespace(message_id=101),1,{"group":"all","mode":"copy"})
+    client.copy_message.reset_mock()
+    await broadcast.batch(client,db)
+    client.copy_message.assert_not_called()
+    async with db.begin() as s:
+        with pytest.raises(instances.InvalidOrder):
+            await broadcast.view(s,2,"bc:send:1")
+        await broadcast.view(s,1,"bc:send:1")
+        await broadcast.view(s,1,"bc:pause:1")
+        (await s.get(User,2)).is_banned = True
+    await broadcast.batch(client,db)
+    client.copy_message.assert_not_called()
+    async with db.begin() as s:
+        await broadcast.view(s,1,"bc:send:1")
+    await broadcast.batch(client,db)
+    await broadcast.batch(client,db)
+    client.copy_message.assert_awaited_once_with(1,1,321,request_timeout=8)
+    async with db() as s:
+        job = await s.get(Campaign,1)
+        assert (job.status,job.sent,job.skipped) == ("done",1,1)
+
+
+@pytest.mark.asyncio
+async def test_setup_hidden_per_admin(db, monkeypatch):
+    from app.bot import main
+    from app.db.models import Setting
+    monkeypatch.setattr(main,"SessionFactory",db)
+    async with db.begin() as s:
+        s.add(Setting(key="hide_setup:1",value="1"))
+    client = AsyncMock()
+    assert not await main.setup_hidden(2)
+    await main.owner_setup(client,1,[])
+    client.send_rich_message.assert_not_called()
+    await main.owner_setup(client,1,["https"])
+    client.send_rich_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_forward_cancel_and_retry(db, monkeypatch):
+    from app.bot import broadcast
+    from app.db.models import Campaign
+    from aiogram.exceptions import TelegramRetryAfter
+    from aiogram.methods import ForwardMessage
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    async with db.begin() as s:
+        job = Campaign(owner=1, source=8, audience="new", mode="forward", recipients=[2], status="sending")
+        s.add(job)
+    bot = AsyncMock()
+    bot.forward_message.side_effect = TelegramRetryAfter(
+        method=ForwardMessage(chat_id=2,from_chat_id=1,message_id=8),message="wait",retry_after=5)
+    await broadcast.batch(bot,db)
+    await broadcast.batch(bot,db)
+    bot.forward_message.assert_awaited_once()
+    async with db.begin() as s:
+        await broadcast.view(s,1,f"bc:cancel:{job.id}")
+        await broadcast.view(s,1,f"bc:send:{job.id}")
+        current=await s.get(Campaign,job.id)
+        assert current.status=="cancelled" and not current.sent and current.retry_at>0
+
+
+def test_mirza_healthcheck(monkeypatch):
+    from app.provisioner import driver
+    slug = "u-0123456789abcdef1234"
+    client = Mock()
+    monkeypatch.setattr(driver.httpx,"Client",lambda **kw: MockContext(client))
+    client.get.side_effect=[
+        httpx.Response(200,headers={"X-Botsaz-Instance":slug},text='<script src="./assets/index-s.js"></script><link href="./assets/index-s.css">'),
+        httpx.Response(200,headers={"Content-Type":"text/javascript"}),
+        httpx.Response(200,headers={"Content-Type":"text/css"}),
+        httpx.Response(403,json={"status":False})]
+    DockerDriver.verify_mirza("shop.example.org",slug)
+    assert client.get.call_count==4

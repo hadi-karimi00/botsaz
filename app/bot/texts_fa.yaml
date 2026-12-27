@@ -24,7 +24,7 @@ menu_manage: "مدیریت ربات"
 menu_account: "حساب کاربری"
 menu_referral: "زیرمجموعه‌گیری"
 menu_support: "پشتیبانی"
-menu_miniapp: "Mini App"
+menu_miniapp: "فروشگاه و کیف پول"
 menu_channel: "توسعه‌دهندگان / کانال"
 menu_admin: "پنل مدیریت"
 products_title: "محصولات قابل نصب"
@@ -33,9 +33,12 @@ product_card: |
 
   {desc}
 
-  قیمت ماهانه از {monthly_from} دلار
-  قیمت ساعتی {hourly_rate} دلار
-  تست رایگان: {trial_hours} ساعت (یک بار)
+  نسخه: {version}
+  میزبانی: روی سرور فروشنده
+  وب‌اپ: لینک اختصاصی با HTTPS
+  قیمت ماهانه از: {monthly_from} تومان
+  قیمت ساعتی: {hourly_rate} تومان
+  تست رایگان: {trial_hours}
 btn_install: "نصب ربات"
 btn_demo: "نسخه دمو"
 btn_trial: "تست ربات (۶ ساعته)"
@@ -46,11 +49,11 @@ monthly_title: "پلن ماهانه را انتخاب کنید"
 hourly_body: |
   پلن ساعتی (Pay as You Go)
 
-  نرخ: ساعتی {rate} دلار
-  حداقل موجودی لازم برای شروع: {min_hours} ساعت (حدود {min_amount} دلار)
+  نرخ: ساعتی {rate} تومان
+  حداقل موجودی لازم برای شروع: {min_hours} ساعت (حدود {min_amount} تومان)
   کسر هزینه هر ساعت به‌صورت خودکار انجام می‌شود.
 btn_continue: "ادامه"
-insufficient_balance: "موجودی کافی نیست. موجودی فعلی: {balance} دلار — حداقل لازم: {needed} دلار. اول کیف پول را شارژ کنید."
+insufficient_balance: "موجودی کافی نیست. موجودی فعلی: {balance} تومان — حداقل لازم: {needed} تومان. اول کیف پول را شارژ کنید."
 ask_token: |
   توکن رباتت را بفرست (از @BotFather گرفته می‌شود، با دستور /newbot).
 
@@ -65,7 +68,7 @@ summary_body: |
 
   محصول: {product}
   پلن: {plan}
-  مبلغ: {price} دلار
+  مبلغ: {price} تومان
   ربات: @{bot_username}
   ادمین: {admin_id}
   {webhook_warn}
@@ -109,16 +112,16 @@ delete_done: "ربات حذف شد. بکاپ دیتابیس آن نگهداری 
 account_body: |
   👤 حساب کاربری
   آیدی عددی: {uid}
-  موجودی: {balance} دلار
+  موجودی: {balance} تومان
 btn_topup: "افزایش موجودی"
 topup_title: "مبلغ شارژ را انتخاب کنید"
 btn_topup_custom: "مبلغ دلخواه"
-ask_amount: "مبلغ دلخواه (دلار) را بفرست:"
-amount_invalid: "مبلغ معتبر نیست. حداقل {min} و حداکثر {max} دلار."
+ask_amount: "مبلغ دلخواه (تومان) را بفرست:"
+amount_invalid: "مبلغ معتبر نیست. حداقل {min} و حداکثر {max} تومان."
 manual_instructions: |
   شارژ دستی — پرداخت کارت‌به‌کارت
 
-  مبلغ: {amount} دلار
+  مبلغ: {amount} تومان
   شماره کارت: {card}
   کد پرداخت: {payment_id}
 
@@ -126,13 +129,13 @@ manual_instructions: |
 ask_receipt: "حالا رسید پرداخت (عکس) را بفرست."
 receipt_wait_photo: "رسید باید عکس باشد. عکس رسید را بفرست."
 receipt_received: "رسید دریافت شد و در انتظار تأیید ادمین است. بعد از تأیید، موجودی شارژ می‌شود."
-payment_approved_user: "پرداخت #{payment_id} تأیید شد و {amount} دلار به موجودی‌ات اضافه شد."
+payment_approved_user: "پرداخت #{payment_id} تأیید شد و {amount} تومان به موجودی‌ات اضافه شد."
 payment_rejected_user: "پرداخت #{payment_id} تأیید نشد. اگر رسید اشتباه فرستاده‌ای دوباره تلاش کن یا با پشتیبانی در تماس باش."
 admin_payment_notice: |
   پرداخت جدید در انتظار تأیید
   شماره پرداخت: #{payment_id}
   کاربر: {uid}
-  مبلغ: {amount} دلار
+  مبلغ: {amount} تومان
 btn_approve: "تأیید پرداخت"
 btn_reject: "رد پرداخت"
 payment_done_approved: "پرداخت تأیید و شارژ انجام شد."
@@ -145,7 +148,7 @@ referral_body: |
 
   ورودی‌های موفق: {joined}
   خریدهای موفق: {purchases}
-  کل کمیسیون: {commission} دلار
+  کل کمیسیون: {commission} تومان
 
   کمیسیون فقط روی خرید واقعی (نه تست رایگان) حساب می‌شود.
 support_body: |

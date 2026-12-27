@@ -41,7 +41,7 @@ final class Tickets
         $video,
         $videoid
     ) {
-        $showTicketMiniApp = static function ($chat, $message, $firstName, $host, $suggestion): void {
+        $showTicketMiniApp = static function ($chat, $message, $firstName, $host, $suggestion, string $path = '/app/#/tickets'): void {
             $text = trim((string) $suggestion);
             \Faoxima\Telegram\Conversation\MiniAppRedirect::show(
                 $chat,
@@ -49,7 +49,7 @@ final class Tickets
                 $firstName,
                 $host,
                 $text !== '' ? $text : \Faoxima\Telegram\Support\MessageTemplates::get('ticket_miniapp_only_notice'),
-                '/app/#/tickets',
+                $path,
                 'Editmessagetext',
                 'sendmessage',
             );
@@ -62,11 +62,15 @@ final class Tickets
                 return;
             }
             \Faoxima\Telegram\Media\SectionMedia::rx_section_media_enter('support', $from_id, $datain, $message_id, ['supportbtns'], ['supportbtns']);
-            if ($datain == "supportbtns") {
-                Editmessagetext($from_id, $message_id, $textbotlang['users']['support']['btnsupport'], $supportoption);
-            } else {
-                sendmessage($from_id, $textbotlang['users']['support']['btnsupport'], $supportoption, 'HTML');
+            $rxSupportBanner = \Faoxima\Telegram\Media\SectionMedia::rx_section_banner_enter('support', $from_id, $datain, $message_id, $textbotlang['users']['support']['btnsupport'], $supportoption, 'HTML', ['supportbtns'], ['supportbtns']);
+            if ($rxSupportBanner === null) {
+                if ($datain == "supportbtns") {
+                    Editmessagetext($from_id, $message_id, $textbotlang['users']['support']['btnsupport'], $supportoption);
+                } else {
+                    sendmessage($from_id, $textbotlang['users']['support']['btnsupport'], $supportoption, 'HTML');
+                }
             }
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             break;
         case 'ticket_list':
             if (\Faoxima\Telegram\Conversation\MiniAppRedirect::tickets($setting)) {
@@ -75,25 +79,27 @@ final class Tickets
             }
             $myt = $pdo->prepare("SELECT Tracking, name_departman, MAX(id) lid, MAX(time) lt, MAX(status) st FROM support_message WHERE iduser = ? GROUP BY Tracking, name_departman ORDER BY lid DESC LIMIT 20");
             $myt->execute([$from_id]);
-            $ticketmenu = ['inline_keyboard' => []];
+            $ticketRows = [];
             foreach ($myt->fetchAll(PDO::FETCH_ASSOC) as $rowt) {
                 $stt = $rowt['st'] == 'close' ? '🔒' : '🟢';
-                $ticketmenu['inline_keyboard'][] = [['text' => $stt . ' ' . $rowt['name_departman'] . ' | #' . $rowt['Tracking'], 'callback_data' => 'ticketopen_' . $rowt['Tracking']]];
+                $ticketRows[] = [['text' => $stt . ' ' . $rowt['name_departman'] . ' | #' . $rowt['Tracking'], 'callback_data' => 'ticketopen_' . $rowt['Tracking']]];
             }
             $_rx_nav_s = (isset($_rx_nav_styles) && is_array($_rx_nav_styles)) ? $_rx_nav_styles : [];
-            $ticketmenu['inline_keyboard'][] = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_new'), 'callback_data' => 'ticketnew']];
-            $ticketmenu['inline_keyboard'][] = [\Faoxima\Telegram\Keyboard\LayoutFunctions::rx_kb_style(['text' => $textbotlang['users']['backbtn'], 'callback_data' => 'backuser'], 'backuser', $_rx_nav_s)];
-            $ticketmenu = json_encode($ticketmenu, JSON_UNESCAPED_UNICODE);
+            $ticketItems = $ticketRows === [] ? [] : ['tickets' => $ticketRows];
+            $ticketItems['new'] = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_new'), 'callback_data' => 'ticketnew'];
+            $ticketItems['back'] = \Faoxima\Telegram\Keyboard\LayoutFunctions::rx_kb_style(['text' => $textbotlang['users']['backbtn'], 'callback_data' => 'backuser'], 'backuser', $_rx_nav_s);
+            $ticketmenu = json_encode(['inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('ticket_list', $ticketItems, [['tickets'], ['new'], ['back']])], JSON_UNESCAPED_UNICODE);
             $tickethead = \Faoxima\Telegram\Support\MessageTemplates::get('ticket_list_header');
             if (!empty($datain) && intval($message_id) > 0) {
                 Editmessagetext($from_id, $message_id, $tickethead, $ticketmenu);
             } else {
                 sendmessage($from_id, $tickethead, $ticketmenu, 'HTML');
             }
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             break;
         case 'ticket_new':
             if (\Faoxima\Telegram\Conversation\MiniAppRedirect::tickets($setting)) {
-                $showTicketMiniApp($from_id, $message_id, $user['first_name'] ?? '', $domainhosts ?? null, $datatextbot['miniapp_ticket_suggest'] ?? '');
+                $showTicketMiniApp($from_id, $message_id, $user['first_name'] ?? '', $domainhosts ?? null, $datatextbot['miniapp_ticket_suggest'] ?? '', \Faoxima\Telegram\Conversation\MiniAppRedirect::ticketPath('department', ''));
                 return;
             }
             Editmessagetext($from_id, $message_id, $datatextbot['dyn_tickets_select_department'] ?? "📌 بخش پشتیبانی که میخواهید پیام دهید را انتخاب نمایید.", $list_departman, 'HTML');
@@ -137,13 +143,16 @@ final class Tickets
             if (!isset($update['callback_query'])) { return; }
             \Faoxima\Telegram\Navigation\Steps::step("tk_media_count", $from_id);
             $rxTkCancel = $datatextbot['dyn_tickets_cancel'] ?? "🔙 انصراف";
-            Editmessagetext($from_id, $message_id, $datatextbot['dyn_tickets_ask_media_count'] ?? "🔢 چند رسانه می‌خواهید بفرستید؟ (۱ تا ۵)", json_encode(['inline_keyboard' => [[
-                ['text' => '۱', 'callback_data' => 'tk_cnt_1'],
-                ['text' => '۲', 'callback_data' => 'tk_cnt_2'],
-                ['text' => '۳', 'callback_data' => 'tk_cnt_3'],
-                ['text' => '۴', 'callback_data' => 'tk_cnt_4'],
-                ['text' => '۵', 'callback_data' => 'tk_cnt_5'],
-            ], [['text' => $rxTkCancel, 'callback_data' => 'tk_cancel']]]], JSON_UNESCAPED_UNICODE));
+            $countButtons = [
+                'count_1' => ['text' => '۱', 'callback_data' => 'tk_cnt_1'],
+                'count_2' => ['text' => '۲', 'callback_data' => 'tk_cnt_2'],
+                'count_3' => ['text' => '۳', 'callback_data' => 'tk_cnt_3'],
+                'count_4' => ['text' => '۴', 'callback_data' => 'tk_cnt_4'],
+                'count_5' => ['text' => '۵', 'callback_data' => 'tk_cnt_5'],
+                'cancel' => ['text' => $rxTkCancel, 'callback_data' => 'tk_cancel'],
+            ];
+            $countRows = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('ticket_media_count', $countButtons, [['count_1', 'count_2', 'count_3', 'count_4', 'count_5'], ['cancel']]);
+            Editmessagetext($from_id, $message_id, $datatextbot['dyn_tickets_ask_media_count'] ?? "🔢 چند رسانه می‌خواهید بفرستید؟ (۱ تا ۵)", json_encode(['inline_keyboard' => $countRows], JSON_UNESCAPED_UNICODE));
             break;
         case 'ticket_media_count':
             if (!isset($update['callback_query'])) { return; }
@@ -204,11 +213,15 @@ final class Tickets
                 $body = trim($desc . $mediaTokens);
                 $stmt = $pdo->prepare("INSERT IGNORE INTO support_message (Tracking,idsupport,iduser,name_departman,text,result,time,status) VALUES (?,?,?,?,?,?,?,?)");
                 $stmt->execute([$idtraking, $tkdetail['idsupport'], $from_id, $tkdetail['name_departman'], $body, 'user', $time, 'Customerresponse']);
+                $rxTicketRecorded = $stmt->rowCount() === 1;
                 \Faoxima\Core\Database\Db::update("support_message", "status", "Customerresponse", "Tracking", $idtraking);
                 $textreport = "💬 پاسخ جدید کاربر در تیکت\n\nکاربر : <a href=\"tg://user?id=$from_id\">$from_id</a>\nیوزرنیم : @$username\nدپارتمان : {$tkdetail['name_departman']}\nکد پیگیری : <code>$idtraking</code>\nزمان : $timejalali\n\nمتن : $desc";
                 $adminReplyKb = json_encode(['inline_keyboard' => [[['text' => '💬 پاسخ به تیکت', 'callback_data' => 'ticketadminreply_' . $idtraking]]]], JSON_UNESCAPED_UNICODE);
                 \Faoxima\Telegram\Support\FeatureFunctionsHelpers::rxDeliverTicketReport($tkdetail['idsupport'] ?? '', $mainadmin, $channel, $reportTopic, $textreport, $adminReplyKb, $media);
                 sendmessage($from_id, $datatextbot['dyn_tickets_reply_recorded'] ?? "✅ پیام شما ثبت شد و پس از بررسی پاسخ داده می‌شود.", $keyboard, 'HTML');
+                if ($rxTicketRecorded) {
+                    \Faoxima\Telegram\Feedback\Reactions::submissionRecorded();
+                }
             } else {
                 $departeman = \Faoxima\Core\Database\Db::select("departman", "*", "id", $ud['iddeparteman'] ?? 0, "select");
                 if (!is_array($departeman)) $departeman = \Faoxima\Core\Database\Db::select("departman", "*", null, null, "select");
@@ -218,11 +231,20 @@ final class Tickets
                 $body = trim($subjToken . $desc . $mediaTokens);
                 $stmt = $pdo->prepare("INSERT IGNORE INTO support_message (Tracking,idsupport,iduser,name_departman,text,result,time,status) VALUES (?,?,?,?,?,?,?,?)");
                 $stmt->execute([$randomString, $departeman['idsupport'], $from_id, $departeman['name_departman'], $body, 'user', $time, 'Unseen']);
+                $rxTicketRecorded = $stmt->rowCount() === 1;
                 $textreport = "🎫 تیکت جدید پشتیبانی\n\nکاربر : <a href=\"tg://user?id=$from_id\">$from_id</a>\nیوزرنیم : @$username\nدپارتمان : {$departeman['name_departman']}\nموضوع : " . ($subject !== '' ? $subject : '—') . "\nکد پیگیری : <code>$randomString</code>\nزمان : $timejalali\n\nمتن : $desc";
                 $adminReplyKb = json_encode(['inline_keyboard' => [[['text' => '💬 پاسخ به تیکت', 'callback_data' => 'ticketadminreply_' . $randomString]]]], JSON_UNESCAPED_UNICODE);
                 \Faoxima\Telegram\Support\FeatureFunctionsHelpers::rxDeliverTicketReport($departeman['idsupport'] ?? '', $mainadmin, $channel, $reportTopic, $textreport, $adminReplyKb, $media);
                 $rxTkCreatedTpl = $datatextbot['dyn_tickets_created'] ?? "✅ تیکت شما با کد پیگیری <code>%s</code> ثبت شد و پس از بررسی پاسخ داده می‌شود.";
-                sendmessage($from_id, sprintf($rxTkCreatedTpl, $randomString), $keyboard, 'HTML');
+                $rxTkCreatedText = sprintf($rxTkCreatedTpl, $randomString);
+                $rxTkLink = \Faoxima\Telegram\Routing\DeepLinks::personalLink('ticket', $randomString);
+                if ($rxTkLink !== null) {
+                    $rxTkCreatedText .= "\n\n🔗 <a href=\"" . htmlspecialchars($rxTkLink, ENT_QUOTES, 'UTF-8') . "\">" . \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_tickets_link_label', 'لینک مشاهده تیکت') . "</a>";
+                }
+                sendmessage($from_id, $rxTkCreatedText, $keyboard, 'HTML');
+                if ($rxTicketRecorded) {
+                    \Faoxima\Telegram\Feedback\Reactions::submissionRecorded();
+                }
             }
             \Faoxima\Core\Database\Db::update("user", "Processing_value", "0", "id", $from_id);
             \Faoxima\Telegram\Navigation\Steps::step("home", $from_id);
@@ -242,11 +264,28 @@ final class Tickets
                 sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
                 return;
             }
-            $msgs = $pdo->prepare("SELECT * FROM support_message WHERE Tracking = ? ORDER BY id ASC");
-            $msgs->execute([$idtraking]);
+            $tkPageLimit = 20;
+            $tkBefore = isset($dataget[2]) ? (int)$dataget[2] : 0;
+            if ($tkBefore > 0) {
+                $msgs = $pdo->prepare("SELECT id, result, text FROM support_message WHERE Tracking = ? AND id < ? ORDER BY id DESC LIMIT " . ($tkPageLimit + 1));
+                $msgs->execute([$idtraking, $tkBefore]);
+            } else {
+                $msgs = $pdo->prepare("SELECT id, result, text FROM support_message WHERE Tracking = ? ORDER BY id DESC LIMIT " . ($tkPageLimit + 1));
+                $msgs->execute([$idtraking]);
+            }
             $allmsgs = $msgs->fetchAll(PDO::FETCH_ASSOC);
+            $tkOlderBefore = 0;
+            if (count($allmsgs) > $tkPageLimit) {
+                $allmsgs = array_slice($allmsgs, 0, $tkPageLimit);
+                $tkOlderBefore = (int)$allmsgs[$tkPageLimit - 1]['id'];
+            }
+            $allmsgs = array_reverse($allmsgs);
+            $tkHead = $pdo->prepare("SELECT text FROM support_message WHERE Tracking = ? ORDER BY id ASC LIMIT 1");
+            $tkHead->execute([$idtraking]);
+            $tkHeadText = $tkHead->fetchColumn();
+            $tkHead->closeCursor();
             $subject = '';
-            if (isset($allmsgs[0]['text']) && preg_match('/\[\[subj:([^\]]*)\]\]/u', (string)$allmsgs[0]['text'], $sm)) {
+            if ($tkHeadText !== false && preg_match('/\[\[subj:([^\]]*)\]\]/u', (string)$tkHeadText, $sm)) {
                 $subject = trim($sm[1]);
             }
             $lines = '';
@@ -258,20 +297,37 @@ final class Tickets
                 if ($bodyline === '') { $bodyline = '—'; }
                 $lines .= "$who:\n$bodyline\n— — —\n";
             }
+            if (!$hasMedia && ($tkOlderBefore > 0 || $tkBefore > 0)) {
+                $tkMediaProbe = $pdo->prepare("SELECT 1 FROM support_message WHERE Tracking = ? AND (text LIKE '%[[photo:_%]]%' OR text LIKE '%[[video:_%]]%') LIMIT 1");
+                $tkMediaProbe->execute([$idtraking]);
+                $hasMedia = $tkMediaProbe->fetchColumn() !== false;
+                $tkMediaProbe->closeCursor();
+            }
             $isclosed = $tkdetail['status'] == 'close';
             $statelabel = $isclosed ? \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_state_closed') : \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_state_open');
             $tickethead = \Faoxima\Telegram\Support\MessageTemplates::get('ticket_detail_header', [], ['ticket_id' => $idtraking, 'department' => $tkdetail['name_departman'], 'subject' => ($subject !== '' ? $subject : '—'), 'state' => $statelabel, 'lines' => $lines]);
             $kbrows = [];
+            if ($tkOlderBefore > 0) {
+                $kbrows[] = [['text' => '⬆️ پیام‌های قبلی', 'callback_data' => 'ticketopen_' . $idtraking . '_b' . $tkOlderBefore]];
+            }
+            if ($tkBefore > 0) {
+                $kbrows[] = [['text' => '⬇️ جدیدترین پیام‌ها', 'callback_data' => 'ticketopen_' . $idtraking]];
+            }
+            $ticketActions = [];
             if ($hasMedia) {
-                $kbrows[] = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_media'), 'callback_data' => 'tk_album_' . $idtraking]];
+                $ticketActions['media'] = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_media'), 'callback_data' => 'tk_album_' . $idtraking];
             }
             if (!$isclosed) {
-                $kbrows[] = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_send_message'), 'callback_data' => 'ticketmsg_' . $idtraking]];
-                $kbrows[] = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_close'), 'callback_data' => 'ticketclose_' . $idtraking]];
+                $ticketActions['message'] = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_send_message'), 'callback_data' => 'ticketmsg_' . $idtraking];
+                $ticketActions['close'] = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_close'), 'callback_data' => 'ticketclose_' . $idtraking];
             }
             $_rx_nav_s = (isset($_rx_nav_styles) && is_array($_rx_nav_styles)) ? $_rx_nav_styles : [];
-            $kbrows[] = [\Faoxima\Telegram\Keyboard\LayoutFunctions::rx_kb_style(['text' => $textbotlang['users']['backbtn'], 'callback_data' => 'supporttickets', '_rxcolor' => 'navigation:ticket_back'], 'supporttickets', $_rx_nav_s)];
+            $ticketActions['back'] = \Faoxima\Telegram\Keyboard\LayoutFunctions::rx_kb_style(['text' => $textbotlang['users']['backbtn'], 'callback_data' => 'supporttickets', '_rxcolor' => 'navigation:ticket_back'], 'supporttickets', $_rx_nav_s);
+            foreach (\Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('ticket_detail', $ticketActions, [['media'], ['message'], ['close'], ['back']]) as $ticketActionRow) {
+                $kbrows[] = $ticketActionRow;
+            }
             Editmessagetext($from_id, $message_id, $tickethead, json_encode(['inline_keyboard' => $kbrows], JSON_UNESCAPED_UNICODE));
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             break;
         case 'ticket_reply':
             if (\Faoxima\Telegram\Conversation\MiniAppRedirect::tickets($setting)) {
@@ -291,6 +347,7 @@ final class Tickets
             \Faoxima\Core\Database\Db::update("user", "Processing_value", json_encode(['ctx' => 'reply', 't' => $idtraking, 'media' => []], JSON_UNESCAPED_UNICODE), "id", $from_id);
             \Faoxima\Telegram\Navigation\Steps::step("tk_media_choice", $from_id);
             sendmessage($from_id, $datatextbot['dyn_tickets_ask_media_reply'] ?? "📎 می‌خواهید همراه پاسخ عکس/ویدیو هم بفرستید؟", \Faoxima\Telegram\Support\FeatureFunctionsHelpers::rxTicketMediaChoiceKeyboard($datatextbot), 'HTML');
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             break;
         case 'ticket_album':
             $idtraking = $dataget[1];
@@ -302,7 +359,7 @@ final class Tickets
             $rws = $pdo->prepare("SELECT text FROM support_message WHERE Tracking = ? ORDER BY id ASC");
             $rws->execute([$idtraking]);
             $allMedia = [];
-            foreach ($rws->fetchAll(PDO::FETCH_ASSOC) as $rr) {
+            while (($rr = $rws->fetch(PDO::FETCH_ASSOC)) !== false) {
                 if (preg_match_all('/\[\[(photo|video):([^\]]+)\]\]/', (string)$rr['text'], $mmm, PREG_SET_ORDER)) {
                     foreach ($mmm as $one) { $allMedia[] = ['type' => $one[1], 'file_id' => $one[2]]; }
                 }
@@ -311,7 +368,12 @@ final class Tickets
                 sendmessage($from_id, $datatextbot['dyn_tickets_no_media'] ?? "🖼 رسانه‌ای در این تیکت نیست.", null, 'HTML');
                 return;
             }
-            foreach (array_chunk($allMedia, 10) as $chunk) { \Faoxima\Telegram\Conversation\InitializeHelpers::tk_album_send($from_id, null, $chunk); }
+            $rxAlbumDelivered = true;
+            foreach (array_chunk($allMedia, 10) as $chunk) {
+                $rxAlbumResult = \Faoxima\Telegram\Conversation\InitializeHelpers::tk_album_send($from_id, null, $chunk);
+                $rxAlbumDelivered = $rxAlbumDelivered && !empty($rxAlbumResult['ok']);
+            }
+            \Faoxima\Telegram\Feedback\Reactions::delivered($rxAlbumDelivered);
             break;
         case 'ticket_close':
             if (\Faoxima\Telegram\Conversation\MiniAppRedirect::tickets($setting)) {

@@ -65,7 +65,7 @@ final class SalesReadiness
 
     public static function rx_sr_known_types()
     {
-        return ['marzban', 'pasarguard', 'x-ui_single', 'guard', 'Manualsale', 'WGDashboard', 'remnawave', 'rebecca', 'jovadpanel'];
+        return ['marzban', 'zagros', 'pasarguard', 'x-ui_single', 'guard', 'Manualsale', 'WGDashboard', 'remnawave', 'rebecca', 'jovadpanel', 'connector'];
     }
 
     public static function rx_sr_manual_stock(PDO $pdo, array $panel)
@@ -146,12 +146,6 @@ final class SalesReadiness
         if ((string) self::rx_sr_agent_value($panel['customvolume'] ?? '', $agent) !== '1') {
             return false;
         }
-        $durationPricing = method_exists(\Faoxima\Orders\Pricing\CustomDuration::class, 'fx_duration_config') && \Faoxima\Orders\Pricing\CustomDuration::fx_duration_config($panel, (string)$agent)['enabled'];
-        if ($durationPricing ? count(\Faoxima\Orders\Pricing\CustomDuration::fx_duration_tariffs($panel, (string)$agent)) === 0
-            : (!self::rx_sr_positive(self::rx_sr_agent_value($panel['pricecustomvolume'] ?? '', $agent))
-                || !self::rx_sr_positive(self::rx_sr_agent_value($panel['pricecustomtime'] ?? '', $agent)))) {
-            return false;
-        }
         $minVol = self::rx_sr_agent_value($panel['mainvolume'] ?? '', $agent);
         $maxVol = self::rx_sr_agent_value($panel['maxvolume'] ?? '', $agent);
         $minTime = self::rx_sr_agent_value($panel['maintime'] ?? '', $agent);
@@ -161,7 +155,16 @@ final class SalesReadiness
                 return false;
             }
         }
-        return (float) $maxVol > 0 && (float) $maxVol >= (float) $minVol && (float) $maxTime > 0 && (float) $maxTime >= (float) $minTime;
+        $bounds = \Faoxima\Orders\Pricing\CustomServiceQuote::bounds($panel, (string) $agent);
+        if ($bounds === null) {
+            return false;
+        }
+        if ($bounds['duration']) {
+            return true;
+        }
+        return self::rx_sr_positive(self::rx_sr_agent_value($panel['pricecustomvolume'] ?? '', $agent))
+            && ($bounds['max_days'] === 0
+                || \Faoxima\Orders\Pricing\ExchangePricing::fxPanelRawUnitPrice($panel, 'pricecustomtime', $agent) !== null);
     }
 
     public static function rx_sr_product_allows_agent(array $product, $agent = 'f')
@@ -274,7 +277,22 @@ final class SalesReadiness
         $notes = [];
         $override = self::rx_sr_products_override($offers, $offers['custom']);
         $inbounds = self::rx_sr_json_array($panel['inbounds'] ?? '');
-        if ($type === 'marzban' || $type === 'pasarguard') {
+        if ($type === 'zagros') {
+            $canProvision = static fn(array $access): bool =>
+                !empty(self::rx_sr_json_array($access['proxies'] ?? ''))
+                || (bool) array_filter(self::rx_sr_json_array($access['zagros_core_access'] ?? ''));
+            $panelReady = $canProvision($panel);
+            if (!empty($offers['custom']) && !$panelReady) {
+                $missing[] = 'دسترسی پیش‌فرض پنل زاگرس تنظیم نشده است';
+            }
+            foreach ($offers['valid'] ?? [] as $product) {
+                $hasOverride = !empty($product['inbounds']) && $product['inbounds'] !== 'null';
+                if ($hasOverride ? !$canProvision($product) : !$panelReady) {
+                    $missing[] = 'دسترسی ساخت کاربر در پنل زاگرس برای یک یا چند محصول تنظیم نشده است';
+                    break;
+                }
+            }
+        } elseif (in_array($type, ['marzban', 'pasarguard'], true)) {
             $isGroups = $type === 'pasarguard' || (string) ($panel['version_panel'] ?? '0') === '1';
             if ($isGroups) {
                 if (empty($inbounds) && !$override) {
@@ -314,6 +332,21 @@ final class SalesReadiness
         } elseif ($type === 'rebecca') {
             if (trim((string) ($panel['rebecca_service_id'] ?? '')) === '' && !$override) {
                 $notes[] = 'سرویس پیش‌فرض Rebecca ثبت نشده؛ ربات اولین سرویس موجود پنل را استفاده می‌کند.';
+            }
+        } elseif ($type === 'connector') {
+            $connectorState = \Faoxima\Services\Panels\Drivers\Connector::panelState($panel);
+            $connectorHealth = is_array($connectorState['health']['last'] ?? null) ? $connectorState['health']['last'] : [];
+            if (!empty($connectorHealth['missing_required'])) {
+                $missing[] = 'قابلیت‌های الزامی کانکتور اعلام نشده است: ' . implode(', ', (array) $connectorHealth['missing_required']);
+            }
+            $connectorMapped = empty($offers['custom']) && !empty($offers['valid']);
+            foreach ((array) ($offers['valid'] ?? []) as $connectorProduct) {
+                if (\Faoxima\Services\Panels\Drivers\Connector::productPlan($connectorProduct) === '') {
+                    $connectorMapped = false;
+                }
+            }
+            if (!\Faoxima\Services\Panels\Drivers\Connector::validPlanId($connectorState['default_plan']) && !$connectorMapped) {
+                $notes[] = 'پلن پیش‌فرض کانکتور ثبت نشده؛ فقط محصولاتی که پلن اختصاصی دارند (یا کانکتوری با یک پلن) قابل فروش هستند.';
             }
         } elseif ($type === 'WGDashboard') {
             foreach (['url_panel' => 'آدرس پنل', 'inboundid' => 'نام کانفیگ WireGuard', 'password_panel' => 'کلید/رمز API'] as $column => $label) {
@@ -464,6 +497,12 @@ final class SalesReadiness
             $methods[] = $ready
                 ? ['name' => 'آبان گیت وی', 's' => 'ok', 'm' => 'فعال با آدرس https و کلید معتبر.', 'first_hidden' => false]
                 : ['name' => 'آبان گیت وی', 's' => 'fail', 'm' => 'فعال است اما آدرس https یا کلید ثبت نشده است.', 'first_hidden' => false];
+        }
+        if ($v('statusresidesh') === 'onresidesh') {
+            $ready = method_exists(\Faoxima\Payments\Gateways\GatewayRuntime::class, 'resideshIsReady') ? \Faoxima\Payments\Gateways\GatewayRuntime::resideshIsReady() : (stripos(trim($v('urlresidesh')), 'https://') === 0 && !self::rx_sr_blank($v('apiresidesh')));
+            $methods[] = $ready
+                ? ['name' => 'رسیدش', 's' => 'ok', 'm' => 'فعال با آدرس فروشگاه https و کلید API.', 'first_hidden' => false]
+                : ['name' => 'رسیدش', 's' => 'fail', 'm' => 'فعال است اما آدرس https یا کلید ثبت نشده است.', 'first_hidden' => false];
         }
         $gateway('اطلس‌پی', $v('statusatlaspay') === 'onatlaspay', ['کلید API' => ['apiatlaspay']]);
         $gateway('زرین‌پال', $v('zarinpalstatus') === 'onzarinpal', ['مرچنت' => ['merchant_zarinpal']]);

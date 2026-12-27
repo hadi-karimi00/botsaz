@@ -42,7 +42,8 @@ class Settings(BaseSettings):
 
     # Instances
     instance_mode: Literal["polling", "webhook", "tunnel"] = "webhook"  # polling | webhook
-    product_image: str = "botsaz/faoxima:1.3.6-57d3a74"
+    product_image: str = "botsaz/faoxima:1.4.1-0112fa6"
+    mirza_image: str = "botsaz/mirza:0.9.5-212cad3"
     customerdata_network: str = "botsaz_customerdata"
     base_domain: str = "example.com"
     panel_domain: str = "panel.example.com"

@@ -106,6 +106,7 @@ final class ConfigurationDelivery
                     $DataUserOut['links'] = $remnaConfigs['links'];
                 }
             }
+            $DataUserOut['links'] = \Faoxima\Services\Panels\Drivers\Zagros::zagrosAugmentLinks(is_array($DataUserOut['links'] ?? null) ? $DataUserOut['links'] : [], $_configPanelChk, (string) $nameloc['username']);
             if (count($DataUserOut['links']) === 0) {
                 sendmessage($from_id, \Faoxima\Telegram\Keyboard\LegacyFunctionsHelpers::keyboard_config_unavailable_text($DataUserOut), null, 'html');
                 return;
@@ -145,6 +146,7 @@ final class ConfigurationDelivery
                         $notice = \Faoxima\Telegram\Support\NavigationFunctionsHelpers::rxConfigDeliveryNotice($deliveryStatus, $datatextbot['dyn_errors_config_read_from_panel_error'] ?? "❌ خطا در خواندن کانفیگ از پنل.");
                         sendmessage($from_id, $notice, null, 'HTML');
                     }
+                    \Faoxima\Telegram\Feedback\Reactions::delivered($deliveryStatus === 'completed');
                     return;
                 }
                 $manualConfigs = array_values(array_filter($manualDelivery['configs'], function ($item) {
@@ -155,16 +157,20 @@ final class ConfigurationDelivery
                     return;
                 }
                 if ($dataget[2] == "1520") {
+                    $rxManualDelivered = true;
                     for ($i = 0; $i < count($manualConfigs); ++$i) {
-                        sendmessage($from_id, "<code>" . htmlspecialchars($manualConfigs[$i], ENT_QUOTES, 'UTF-8') . "</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($manualConfigs[$i], \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($manualConfigs[$i]), 0, 16)), 'HTML');
+                        $rxManualSent = sendmessage($from_id, "<code>" . htmlspecialchars($manualConfigs[$i], ENT_QUOTES, 'UTF-8') . "</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($manualConfigs[$i], \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($manualConfigs[$i]), 0, 16)), 'HTML');
+                        $rxManualDelivered = $rxManualDelivered && !empty($rxManualSent['ok']);
                     }
+                    \Faoxima\Telegram\Feedback\Reactions::delivered($rxManualDelivered);
                     return;
                 }
                 if (!isset($manualConfigs[$dataget[2]])) {
                     sendmessage($from_id, $datatextbot['dyn_errors_config_read_from_panel_error'] ?? "❌ خطا در خواندن کانفیگ از پنل.", null, 'html');
                     return;
                 }
-                sendmessage($from_id, "<code>" . htmlspecialchars($manualConfigs[$dataget[2]], ENT_QUOTES, 'UTF-8') . "</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($manualConfigs[$dataget[2]], \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($manualConfigs[$dataget[2]]), 0, 16)), 'HTML');
+                $rxManualSent = sendmessage($from_id, "<code>" . htmlspecialchars($manualConfigs[$dataget[2]], ENT_QUOTES, 'UTF-8') . "</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($manualConfigs[$dataget[2]], \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($manualConfigs[$dataget[2]]), 0, 16)), 'HTML');
+                \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($rxManualSent['ok']));
                 return;
             }
             $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
@@ -186,6 +192,7 @@ final class ConfigurationDelivery
                     $DataUserOut['links'] = $remnaConfigs['links'];
                 }
             }
+            $DataUserOut['links'] = \Faoxima\Services\Panels\Drivers\Zagros::zagrosAugmentLinks(is_array($DataUserOut['links'] ?? null) ? $DataUserOut['links'] : [], $_configgetPanelChk, (string) $nameloc['username']);
             if (!isset($DataUserOut['links']) || !is_array($DataUserOut['links']) || count($DataUserOut['links']) === 0) {
                 sendmessage($from_id, \Faoxima\Telegram\Keyboard\LegacyFunctionsHelpers::keyboard_config_unavailable_text($DataUserOut), null, 'html');
                 return;
@@ -199,6 +206,8 @@ final class ConfigurationDelivery
             $rxAllWgKeyCounts = \Faoxima\Services\Delivery\FileNaming::rxFileNamingEnabled() ? \Faoxima\Services\Delivery\FileNaming::rxFileNamingLinkKeyCounts($DataUserOut['links'], $_configgetPanelChk) : [];
             if ($dataget[2] == "1520") {
                 $rxDeliveredConfigHashes = [];
+                $rxAllDelivered = true;
+                $rxCustomFiles = null;
                 for ($i = 0; $i < count($DataUserOut['links']); ++$i) {
                     if ($i === 0 && !empty($DataUserOut['single_config_file']) && is_array($DataUserOut['single_config_file'])) {
                         $allSingleFile = $DataUserOut['single_config_file'];
@@ -225,10 +234,26 @@ final class ConfigurationDelivery
                         continue;
                     }
                     $allConfigItem = (string) $DataUserOut['links'][$i];
+                    $rxZagrosAllSpecial = self::rxZagrosSpecialDeliver($from_id, (string) $allConfigItem, $_configgetPanelChk, (string) $nameloc['username'], $datatextbot, $configDelivery);
+                    if ($rxZagrosAllSpecial !== null) {
+                        $rxAllDelivered = $rxAllDelivered && $rxZagrosAllSpecial;
+                        continue;
+                    }
                     if (method_exists(\Faoxima\Services\Panels\Drivers\JovadPanel::class, 'jovadIsProtocolMarker') && \Faoxima\Services\Panels\Drivers\JovadPanel::jovadIsProtocolMarker($allConfigItem)) {
                         $jovadAllResult = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelDeliverMarkerFiles($from_id, $_configgetPanelChk, $allConfigItem, null);
                         if (empty($jovadAllResult['ok'])) {
                             sendmessage($from_id, htmlspecialchars((string) ($jovadAllResult['msg'] ?? \Faoxima\Telegram\Support\MessageTemplates::plain('service_config_file_fetch_failed_default')), ENT_QUOTES, 'UTF-8'), null, 'html');
+                            return;
+                        }
+                        continue;
+                    }
+                    if (\Faoxima\Services\Panels\Drivers\Connector::isFileMarker($allConfigItem)) {
+                        if (($_configgetPanelChk['username_panel'] ?? '') === \Faoxima\Services\Panels\Drivers\CustomPanelApi::MARKER) {
+                            $rxCustomFiles ??= \Faoxima\Services\Panels\Drivers\Connector::fetchFiles($_configgetPanelChk, $nameloc['username']);
+                        }
+                        $connectorAllResult = \Faoxima\Services\Panels\Drivers\Connector::deliverMarker($from_id, $_configgetPanelChk, $nameloc['username'], $allConfigItem, null, $rxCustomFiles);
+                        if (empty($connectorAllResult['ok'])) {
+                            sendmessage($from_id, htmlspecialchars((string) ($connectorAllResult['msg'] ?? \Faoxima\Telegram\Support\MessageTemplates::plain('service_config_file_fetch_failed_default')), ENT_QUOTES, 'UTF-8'), null, 'html');
                             return;
                         }
                         continue;
@@ -294,11 +319,18 @@ final class ConfigurationDelivery
                     if (preg_match('/^https?:\/\//i', $allConfigItem)) {
                         $allConfigItem = strtok($allConfigItem, '#');
                     }
-                    sendmessage($from_id, "<code>{$allConfigItem}</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($allConfigItem, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($allConfigItem), 0, 16)), 'HTML');
+                    $rxAllSent = sendmessage($from_id, "<code>{$allConfigItem}</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($allConfigItem, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($allConfigItem), 0, 16)), 'HTML');
+                    $rxAllDelivered = $rxAllDelivered && !empty($rxAllSent['ok']);
                 }
+                \Faoxima\Telegram\Feedback\Reactions::delivered($rxAllDelivered);
                 return;
             }
             $selectedConfig = (string) $DataUserOut['links'][$dataget[2]];
+            $rxZagrosSpecial = self::rxZagrosSpecialDeliver($from_id, $selectedConfig, $_configgetPanelChk, (string) $nameloc['username'], $datatextbot, $configDelivery);
+            if ($rxZagrosSpecial !== null) {
+                \Faoxima\Telegram\Feedback\Reactions::delivered($rxZagrosSpecial);
+                return;
+            }
             if ((int) $dataget[2] === 0 && !empty($DataUserOut['single_config_file']) && is_array($DataUserOut['single_config_file'])) {
                 $singleConfigFile = $DataUserOut['single_config_file'];
                 $xuiFileName = normalizeConfigFilename($singleConfigFile['filename'], '', true);
@@ -315,6 +347,7 @@ final class ConfigurationDelivery
                 } finally {
                     @unlink($xuiFileDest);
                 }
+                \Faoxima\Telegram\Feedback\Reactions::delivered($configDelivery['delivery_status'] === 'completed');
                 return;
             }
             if (method_exists(\Faoxima\Services\Panels\Drivers\XuiSingle::class, 'xui_wg_conf_from_link')) {
@@ -336,8 +369,17 @@ final class ConfigurationDelivery
                     } finally {
                         @unlink($xuiWgDest);
                     }
+                    \Faoxima\Telegram\Feedback\Reactions::delivered($configDelivery['delivery_status'] === 'completed');
                     return;
                 }
+            }
+            if (\Faoxima\Services\Panels\Drivers\Connector::isFileMarker($selectedConfig)) {
+                $connectorSingleResult = \Faoxima\Services\Panels\Drivers\Connector::deliverMarker($from_id, $_configgetPanelChk, $nameloc['username'], $selectedConfig, null);
+                if (empty($connectorSingleResult['ok'])) {
+                    sendmessage($from_id, htmlspecialchars((string) ($connectorSingleResult['msg'] ?? \Faoxima\Telegram\Support\MessageTemplates::plain('service_config_file_fetch_failed_default')), ENT_QUOTES, 'UTF-8'), null, 'html');
+                }
+                \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($connectorSingleResult['ok']));
+                return;
             }
             if (method_exists(\Faoxima\Services\Panels\Drivers\JovadPanel::class, 'jovadIsProtocolMarker') && \Faoxima\Services\Panels\Drivers\JovadPanel::jovadIsProtocolMarker($selectedConfig)) {
                 $jovadSingleKeyboard = json_encode([
@@ -349,6 +391,7 @@ final class ConfigurationDelivery
                 if (empty($jovadSingleResult['ok'])) {
                     sendmessage($from_id, htmlspecialchars((string) ($jovadSingleResult['msg'] ?? \Faoxima\Telegram\Support\MessageTemplates::plain('service_config_file_fetch_failed_default')), ENT_QUOTES, 'UTF-8'), null, 'html');
                 }
+                \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($jovadSingleResult['ok']));
                 return;
             }
             if (method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaConfigDownloadInfo')) {
@@ -369,6 +412,7 @@ final class ConfigurationDelivery
                         if ($configDelivery['delivery_status'] !== 'completed') {
                             sendmessage($from_id, \Faoxima\Telegram\Support\NavigationFunctionsHelpers::rxConfigDeliveryNotice($configDelivery['delivery_status']), null, 'HTML');
                         }
+                        \Faoxima\Telegram\Feedback\Reactions::delivered($configDelivery['delivery_status'] === 'completed');
                     } else {
                         sendmessage($from_id, $datatextbot['dyn_errors_config_read_from_panel_error'] ?? "❌ خطا در خواندن کانفیگ از پنل.", null, 'html');
                     }
@@ -406,12 +450,144 @@ final class ConfigurationDelivery
                 }
                 rxSendMediaWithCaption('sendphoto', $photoPayload, null, $rxCfgQrDelivery, true);
                 unlink($urlimage);
+                \Faoxima\Telegram\Feedback\Reactions::delivered(($rxCfgQrDelivery['delivery_status'] ?? '') === 'completed');
             } else {
-                sendmessage($from_id, "<code>{$selectedConfig}</code>", $selectedConfigCopyKb, 'HTML');
+                $rxConfigSent = sendmessage($from_id, "<code>{$selectedConfig}</code>", $selectedConfigCopyKb, 'HTML');
+                \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($rxConfigSent['ok']));
             }
             break;
         }
 
         return true;
     }
+
+    private static function rxZagrosSpecialDeliver($from_id, string $item, array $panel, string $username, $datatextbot, &$configDelivery): ?bool
+    {
+        if (preg_match('#^zagros://#', $item)) {
+            $resolved = \Faoxima\Services\Panels\Drivers\Zagros::zagrosResolveMarker($panel, $username, $item);
+            if ($resolved === null) {
+                sendmessage($from_id, $datatextbot['dyn_errors_config_read_from_panel_error'] ?? "❌ خطا در خواندن کانفیگ از پنل.", null, 'html');
+                return false;
+            }
+            $artifact = $resolved['artifact'];
+            $section = $resolved['section'];
+            if ($resolved['kind'] === 'file') {
+                $proto = $resolved['proto'];
+                $filename = trim((string) ($artifact['filename'] ?? ''));
+                if ($filename === '') {
+                    $filename = $username . ($proto === 'ovpn' ? '.ovpn' : '.conf');
+                }
+                $filename = normalizeConfigFilename($filename, '', false);
+                $rxSectionTitleRaw = trim((string) ($section['title'] ?? ''));
+                $rxBaseCaption = htmlspecialchars($rxSectionTitleRaw !== '' ? $rxSectionTitleRaw : $filename, ENT_QUOTES, 'UTF-8');
+                $fileResolved = \Faoxima\Services\Delivery\FileNaming::rxFileNamingResolve($panel, 'zagros_file', (string) ($resolved['sha'] ?? ''), $filename, $rxBaseCaption);
+                $filename = (string) ($fileResolved['filename'] ?? $filename);
+                $caption = (string) ($fileResolved['caption'] ?? '');
+                $authLines = [];
+                foreach ((array) ($section['artifacts'] ?? []) as $sectionArtifact) {
+                    if (!is_array($sectionArtifact) || (string) ($sectionArtifact['kind'] ?? '') !== 'fields') {
+                        continue;
+                    }
+                    foreach ((array) ($sectionArtifact['fields'] ?? []) as $field) {
+                        $fieldKey = strtolower((string) ($field['key'] ?? ''));
+                        if (in_array($fieldKey, ['username', 'password'], true)) {
+                            $fieldLabel = (string) ($field['label'] ?? ucfirst($fieldKey));
+                            $authLines[] = '<b>' . htmlspecialchars($fieldLabel, ENT_QUOTES, 'UTF-8') . ':</b> <code>' . htmlspecialchars((string) ($field['value'] ?? ''), ENT_QUOTES, 'UTF-8') . '</code>';
+                        }
+                    }
+                }
+                if ($authLines) {
+                    $caption .= "\n\n🔐 <b>احراز هویت:</b>\n" . implode("\n", $authLines);
+                }
+                if ($proto === 'wireguard' || strtolower((string) pathinfo($filename, PATHINFO_EXTENSION)) === 'conf') {
+                    $wgLink = \Faoxima\Services\Panels\Drivers\Zagros::zgWireguardLinkFromConf((string) ($artifact['content'] ?? ''), $rxSectionTitleRaw !== '' ? $rxSectionTitleRaw : $filename);
+                    if ($wgLink !== null) {
+                        $caption .= "\n\n🔗 <code>" . htmlspecialchars($wgLink, ENT_QUOTES, 'UTF-8') . "</code>";
+                    }
+                }
+                $document = new \CURLStringFile((string) $artifact['content'], $filename);
+                sendDocument($from_id, $document, $caption, $filename, $configDelivery);
+                $deliveryStatus = $configDelivery['delivery_status'] ?? 'failed';
+                if ($deliveryStatus !== 'completed') {
+                    sendmessage($from_id, \Faoxima\Telegram\Support\NavigationFunctionsHelpers::rxConfigDeliveryNotice($deliveryStatus), null, 'HTML');
+                }
+                return ($configDelivery['delivery_status'] ?? '') === 'completed';
+            }
+            if ($resolved['kind'] === 'link') {
+                $linkContent = (string) ($artifact['content'] ?? '');
+                $linkCopyKeyboard = \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($linkContent, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($linkContent), 0, 16));
+                $rxTmeLink = preg_replace('#^tg://proxy\\?#i', 'https://t.me/proxy?', $linkContent);
+                if (is_string($rxTmeLink) && stripos($rxTmeLink, 'https://t.me/proxy?') === 0) {
+                    $linkSent = sendmessage($from_id, '<a href="' . htmlspecialchars($rxTmeLink, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($rxTmeLink, ENT_QUOTES, 'UTF-8') . '</a>', $linkCopyKeyboard, 'HTML');
+                } else {
+                    $linkSent = sendmessage($from_id, '<code>' . htmlspecialchars($linkContent, ENT_QUOTES, 'UTF-8') . '</code>', $linkCopyKeyboard, 'HTML');
+                }
+                return !empty($linkSent['ok']);
+            }
+            $title = trim((string) ($section['title'] ?? ''));
+            if ($title === '') {
+                $title = trim((string) ($artifact['label'] ?? 'Connection'));
+            }
+            $lines = ['🔐 <b>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</b>', ''];
+            $plainParts = [];
+            foreach ((array) ($artifact['fields'] ?? []) as $field) {
+                $fieldLabel = (string) ($field['label'] ?? ($field['key'] ?? ''));
+                $fieldValue = (string) ($field['value'] ?? '');
+                $lines[] = '<b>' . htmlspecialchars($fieldLabel, ENT_QUOTES, 'UTF-8') . ':</b> <code>' . htmlspecialchars($fieldValue, ENT_QUOTES, 'UTF-8') . '</code>';
+                $plainParts[] = $fieldLabel . ': ' . $fieldValue;
+            }
+            $plainText = implode("\n", $plainParts);
+            $copyKeyboard = \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($plainText, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($plainText), 0, 16));
+            $sent = sendmessage($from_id, implode("\n", $lines), $copyKeyboard, 'HTML');
+            return !empty($sent['ok']);
+        }
+        $rxTmeCandidate = preg_replace('#^tg://proxy\?#i', 'https://t.me/proxy?', $item);
+        if (is_string($rxTmeCandidate) && stripos($rxTmeCandidate, 'https://t.me/proxy?') === 0) {
+            $tmeLink = $rxTmeCandidate;
+            $copyKeyboard = \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($tmeLink, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($tmeLink), 0, 16));
+            $sent = sendmessage($from_id, '<a href="' . htmlspecialchars($tmeLink, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($tmeLink, ENT_QUOTES, 'UTF-8') . '</a>', $copyKeyboard, 'HTML');
+            return !empty($sent['ok']);
+        }
+        if (preg_match('#^(ssh|pptp|l2tp\+ipsec|l2tp|ikev2|anyconnect|sstp)://#i', $item, $schemeMatch)) {
+            $parts = parse_url($item);
+            if (is_array($parts) && !empty($parts['host'])) {
+                $schemeLabel = strtoupper(str_replace('+', '/', (string) $schemeMatch[1]));
+                $fragment = urldecode((string) ($parts['fragment'] ?? ''));
+                $lines = ['🔐 <b>' . htmlspecialchars($fragment !== '' ? $fragment : $schemeLabel, ENT_QUOTES, 'UTF-8') . '</b>', ''];
+                $plainParts = [];
+                $host = (string) ($parts['host'] ?? '');
+                $lines[] = '<b>Host:</b> <code>' . htmlspecialchars($host, ENT_QUOTES, 'UTF-8') . '</code>';
+                $plainParts[] = 'Host: ' . $host;
+                if (!empty($parts['port'])) {
+                    $lines[] = '<b>Port:</b> <code>' . htmlspecialchars((string) $parts['port'], ENT_QUOTES, 'UTF-8') . '</code>';
+                    $plainParts[] = 'Port: ' . $parts['port'];
+                }
+                if (isset($parts['user']) && (string) $parts['user'] !== '') {
+                    $userValue = urldecode((string) $parts['user']);
+                    $lines[] = '<b>Username:</b> <code>' . htmlspecialchars($userValue, ENT_QUOTES, 'UTF-8') . '</code>';
+                    $plainParts[] = 'Username: ' . $userValue;
+                }
+                if (isset($parts['pass']) && (string) $parts['pass'] !== '') {
+                    $passValue = urldecode((string) $parts['pass']);
+                    $lines[] = '<b>Password:</b> <code>' . htmlspecialchars($passValue, ENT_QUOTES, 'UTF-8') . '</code>';
+                    $plainParts[] = 'Password: ' . $passValue;
+                }
+                $query = [];
+                parse_str((string) ($parts['query'] ?? ''), $query);
+                foreach (['psk' => 'PSK', 'hub' => 'Hub'] as $queryKey => $queryLabel) {
+                    if (!empty($query[$queryKey])) {
+                        $queryValue = urldecode((string) $query[$queryKey]);
+                        $lines[] = '<b>' . $queryLabel . ':</b> <code>' . htmlspecialchars($queryValue, ENT_QUOTES, 'UTF-8') . '</code>';
+                        $plainParts[] = $queryLabel . ': ' . $queryValue;
+                    }
+                }
+                $plainText = implode("\n", $plainParts);
+                $copyKeyboard = \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($plainText, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($plainText), 0, 16));
+                $sent = sendmessage($from_id, implode("\n", $lines), $copyKeyboard, 'HTML');
+                return !empty($sent['ok']);
+            }
+        }
+        return null;
+    }
 }
+

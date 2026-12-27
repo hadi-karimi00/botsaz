@@ -42,6 +42,10 @@ final class ProviderState
         if (($data['status'] ?? '') === 'Unsuccessful') {
             $msg = $data['msg'] ?? '';
             $msg = is_scalar($msg) ? (string) $msg : (string) json_encode($msg, JSON_UNESCAPED_UNICODE);
+            if (is_bool($data['verified_missing'] ?? null)) {
+                return ['ok' => $data['verified_missing'] === true, 'exists' => false,
+                    'verified_missing' => $data['verified_missing'] === true, 'error' => $msg];
+            }
             if (\Faoxima\Services\Fulfillment\Delivery::userMissingMessage($msg)) {
                 return ['ok' => true, 'exists' => false, 'error' => $msg];
             }
@@ -78,13 +82,15 @@ final class ProviderState
         ];
     }
 
-    public static function panelSnapshot($managePanel, string $namePanel, string $username, string $panelType = ''): array
+    public static function panelSnapshot($managePanel, string $namePanel, string $username, string $panelType = '', ?array $stateOnlyConnector = null): array
     {
         if (!is_object($managePanel)) {
             return ['ok' => false, 'error' => 'manage_panel_unavailable'];
         }
         try {
-            $data = $managePanel->DataUser($namePanel, $username);
+            $data = $stateOnlyConnector === null
+                ? $managePanel->DataUser($namePanel, $username)
+                : \Faoxima\Services\Panels\Drivers\Connector::dataUser($stateOnlyConnector, $username, includeConfigs: false);
         } catch (Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
         }

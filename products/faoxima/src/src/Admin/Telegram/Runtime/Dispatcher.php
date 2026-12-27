@@ -29,11 +29,11 @@ final class Dispatcher
         $NowPaymentsManage = &$GLOBALS['NowPaymentsManage'];
         $Percent = &$GLOBALS['Percent'];
         $Response = &$GLOBALS['Response'];
-        $SellDiscount = &$GLOBALS['SellDiscount'];
         $Startelegram = &$GLOBALS['Startelegram'];
         $Trust_auto_cart_keyboard = &$GLOBALS['Trust_auto_cart_keyboard'];
         $_toggle_notice = &$GLOBALS['_toggle_notice'];
         $abangateway = &$GLOBALS['abangateway'];
+        $residesh = &$GLOBALS['residesh'];
         $activeUsers = &$GLOBALS['activeUsers'];
         $active_users = &$GLOBALS['active_users'];
         $adminAction = &$GLOBALS['adminAction'];
@@ -99,7 +99,6 @@ final class Dispatcher
         $from_id = &$GLOBALS['from_id'];
         $getNameCustomKb = &$GLOBALS['getNameCustomKb'];
         $grp = &$GLOBALS['grp'];
-        $helpedit = &$GLOBALS['helpedit'];
         $hideuserid = &$GLOBALS['hideuserid'];
         $id_invoice = &$GLOBALS['id_invoice'];
         $id_product = &$GLOBALS['id_product'];
@@ -110,7 +109,6 @@ final class Dispatcher
         $ip_list = &$GLOBALS['ip_list'];
         $iplogin_unlimited = &$GLOBALS['iplogin_unlimited'];
         $iranpaykeyboard = &$GLOBALS['iranpaykeyboard'];
-        $json_list_helpkey = &$GLOBALS['json_list_helpkey'];
         $json_list_marzban_panel = &$GLOBALS['json_list_marzban_panel'];
         $json_list_product_list_admin = &$GLOBALS['json_list_product_list_admin'];
         $kb = &$GLOBALS['kb'];
@@ -124,7 +122,6 @@ final class Dispatcher
         $keyboardchangelimit = &$GLOBALS['keyboardchangelimit'];
         $keyboardexportdata = &$GLOBALS['keyboardexportdata'];
         $keyboardhelpadmin = &$GLOBALS['keyboardhelpadmin'];
-        $keyboardlistsnode = &$GLOBALS['keyboardlistsnode'];
         $keyboardprotocol = &$GLOBALS['keyboardprotocol'];
         $keyboardprotocollist = &$GLOBALS['keyboardprotocollist'];
         $keyboardtimereset = &$GLOBALS['keyboardtimereset'];
@@ -275,6 +272,7 @@ final class Dispatcher
                 NowPaymentsManage: $NowPaymentsManage ?? null,
                 Startelegram: $Startelegram ?? null,
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminChannelMenu: $adminChannelMenu ?? null,
                 adminExecution: $adminExecution ?? null,
                 adminPanelsMenu: $adminPanelsMenu ?? null,
@@ -349,6 +347,7 @@ final class Dispatcher
                 NowPaymentsManage: $NowPaymentsManage ?? null,
                 Startelegram: $Startelegram ?? null,
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminAction: $adminAction,
                 adminChannelMenu: $adminChannelMenu ?? null,
                 adminExecution: $adminExecution ?? null,
@@ -620,7 +619,6 @@ final class Dispatcher
                 document: $document ?? null,
                 fileid: $fileid ?? null,
                 from_id: $from_id ?? null,
-                json_list_helpkey: $json_list_helpkey ?? null,
                 keyboardadmin: $keyboardadmin ?? null,
                 keyboardhelpadmin: $keyboardhelpadmin ?? null,
                 message_id: $message_id ?? null,
@@ -873,7 +871,6 @@ final class Dispatcher
                 optionMarzban: $optionMarzban ?? null,
                 pdo: $pdo ?? null,
                 protocoldata: $protocoldata ?? null,
-                shopkeyboard: $shopkeyboard ?? null,
                 status: $status,
                 stmt: $stmt,
                 text: $text,
@@ -1129,8 +1126,6 @@ final class Dispatcher
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,
-                adminrulecheck: $adminrulecheck ?? null,
-                backadmin: $backadmin ?? null,
                 connect: $connect ?? null,
                 dataget: $dataget,
                 datain: $datain ?? null,
@@ -1140,18 +1135,14 @@ final class Dispatcher
                 keyboardadmin: $keyboardadmin ?? null,
                 message_id: $message_id ?? null,
                 setting: $setting ?? null,
-                shopkeyboard: $shopkeyboard ?? null,
-                text: $text,
                 text_inline: $text_inline ?? null,
                 textbotlang: $textbotlang ?? null,
-                user: $user ?? null,
                 username: $username
             ) !== true) {
                 return;
             }
             if (\Faoxima\Admin\Telegram\Routing\DiscountsAndReferralConfiguration::handle(
                 CartManage: $CartManage ?? null,
-                SellDiscount: $SellDiscount ?? null,
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,
@@ -1159,14 +1150,10 @@ final class Dispatcher
                 affiliates: $affiliates ?? null,
                 backadmin: $backadmin ?? null,
                 callback_query_id: $callback_query_id ?? null,
-                code_product: $code_product,
-                dataget: $dataget,
                 datagetr: $datagetr,
                 datain: $datain ?? null,
                 datatextbot: $datatextbot ?? null,
                 from_id: $from_id ?? null,
-                json_list_marzban_panel: $json_list_marzban_panel ?? null,
-                json_list_product_list_admin: $json_list_product_list_admin ?? null,
                 keyboardadmin: $keyboardadmin ?? null,
                 message_id: $message_id ?? null,
                 optionMarzban: $optionMarzban ?? null,
@@ -1175,10 +1162,7 @@ final class Dispatcher
                 pdo: $pdo ?? null,
                 photo: $photo ?? null,
                 photoid: $photoid ?? null,
-                product: $product,
                 setting: $setting ?? null,
-                shopkeyboard: $shopkeyboard ?? null,
-                stmt: $stmt,
                 text: $text ?? null,
                 text_inline: $text_inline ?? null,
                 textbotlang: $textbotlang ?? null,
@@ -1186,8 +1170,7 @@ final class Dispatcher
                 update: $update ?? null,
                 user: $user ?? null,
                 username: $username ?? null,
-                usernamebot: $usernamebot ?? null,
-                values: $values
+                usernamebot: $usernamebot ?? null
             ) !== true) {
                 return;
             }
@@ -1279,6 +1262,7 @@ final class Dispatcher
                 id_invoice: $id_invoice,
                 invoice: $invoice,
                 keyboardexportdata: $keyboardexportdata ?? null,
+                message_id: $message_id ?? null,
                 result: $result,
                 row: $row,
                 setting: $setting ?? null,
@@ -1381,8 +1365,6 @@ final class Dispatcher
                 callback_query_id: $callback_query_id ?? null,
                 datain: $datain ?? null,
                 from_id: $from_id ?? null,
-                helpedit: $helpedit ?? null,
-                json_list_helpkey: $json_list_helpkey ?? null,
                 keyboardadmin: $keyboardadmin ?? null,
                 message_id: $message_id ?? null,
                 pdo: $pdo ?? null,
@@ -1477,6 +1459,7 @@ final class Dispatcher
             }
             if (\Faoxima\Admin\Telegram\Routing\AgentStatusAndPaymentSettings::handle(
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,
@@ -1560,6 +1543,7 @@ final class Dispatcher
                 Response: $Response,
                 Startelegram: $Startelegram ?? null,
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,
@@ -1630,7 +1614,6 @@ final class Dispatcher
                 expire: $expire,
                 from_id: $from_id ?? null,
                 json_list_marzban_panel: $json_list_marzban_panel ?? null,
-                keyboardlistsnode: $keyboardlistsnode ?? null,
                 message_id: $message_id ?? null,
                 optionGuard: $optionGuard ?? null,
                 optionJovad: $optionJovad ?? null,
@@ -1680,6 +1663,7 @@ final class Dispatcher
                 CartManage: $CartManage ?? null,
                 NowPaymentsManage: $NowPaymentsManage ?? null,
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,
@@ -1759,6 +1743,7 @@ final class Dispatcher
                 NowPaymentsManage: $NowPaymentsManage ?? null,
                 Startelegram: $Startelegram ?? null,
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,
@@ -1867,6 +1852,7 @@ final class Dispatcher
             if (\Faoxima\Admin\Telegram\Routing\GatewayGuidesAndPricing::handle(
                 CartManage: $CartManage ?? null,
                 abangateway: $abangateway ?? null,
+                residesh: $residesh ?? null,
                 adminAction: $adminAction,
                 adminExecution: $adminExecution ?? null,
                 adminRouteMatched: $adminRouteMatched,

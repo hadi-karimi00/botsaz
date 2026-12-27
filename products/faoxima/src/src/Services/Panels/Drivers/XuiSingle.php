@@ -131,7 +131,7 @@ final class XuiSingle
 {
     $panel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "code_panel", $code_panel, "select");
     $curl = curl_init();
-    if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($curl, 'panel');
+    \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($curl, (string) ($panel['url_panel'] ?? '') . '/login');
     curl_setopt_array($curl, array(
         CURLOPT_URL => $panel['url_panel'] . '/login',
         CURLOPT_RETURNTRANSFER => true,
@@ -155,7 +155,7 @@ final class XuiSingle
         return $token;
     }
     $loginHttpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-    curl_close($curl);
+    unset($curl);
     if (function_exists('xui_log_http_call')) {
         xui_log_http_call($panel, 'legacy', 'POST', '/login', 'username=' . ($panel['username_panel'] ?? '') . '&password=***redacted***', array('status' => $loginHttpCode, 'body' => $response), 0, 'login', null);
     }
@@ -855,6 +855,72 @@ final class XuiSingle
             'inboundIds' => is_array($obj['inboundIds'] ?? null) ? $obj['inboundIds'] : array(),
             'usedTraffic' => $obj['usedTraffic'] ?? null,
         );
+    }
+
+    public static function xui_rotate_client_credentials($panel, $email, array $clientUpdates)
+    {
+        $fullClient = self::xui_get_full_client($panel, $email);
+        if (!$fullClient['status']) {
+            return $fullClient;
+        }
+
+        $email = $fullClient['client']['email'];
+        $clientUpdates['email'] = $email;
+        $inboundIds = self::xui_parse_inbound_ids($fullClient['inboundIds']);
+        if ($inboundIds) {
+            $response = self::xui_api_token_request($panel, 'GET', '/panel/api/inbounds/options', null, 8, __FUNCTION__, $email);
+            $decoded = json_decode($response['body'] ?? '', true);
+            if (($response['status'] ?? 0) !== 200 || empty($decoded['success']) || !is_array($decoded['obj'] ?? null)) {
+                return array('status' => false, 'msg' => 'Could not load client inbound protocols');
+            }
+
+            $inbounds = array_column($decoded['obj'], null, 'id');
+            $protocols = array();
+            $ssKeyLengths = array();
+            foreach ($inboundIds as $inboundId) {
+                $inbound = $inbounds[$inboundId] ?? array();
+                $protocol = strtolower((string) ($inbound['protocol'] ?? ''));
+                if ($protocol === '') {
+                    return array('status' => false, 'msg' => 'Could not identify client inbound protocol');
+                }
+                $protocols[$protocol] = true;
+                if ($protocol === 'shadowsocks') {
+                    $keyLength = match ($inbound['ssMethod'] ?? '') {
+                        '2022-blake3-aes-128-gcm' => 16,
+                        '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305' => 32,
+                        default => 0,
+                    };
+                    if ($keyLength > 0) {
+                        $ssKeyLengths[$keyLength] = true;
+                    }
+                }
+            }
+
+            if (isset($protocols['trojan'])) {
+                // Trojan and Shadowsocks share the client password field.
+                if (count($ssKeyLengths) > 1) {
+                    return array('status' => false, 'msg' => 'Attached Shadowsocks inbounds require different password lengths');
+                }
+                $clientUpdates['password'] = $ssKeyLengths
+                    ? base64_encode(random_bytes(array_key_first($ssKeyLengths)))
+                    : bin2hex(random_bytes(16));
+            }
+            if (isset($protocols['hysteria']) || isset($protocols['hysteria2'])) {
+                $clientUpdates['auth'] = bin2hex(random_bytes(16));
+            }
+        }
+
+        $response = self::xui_api_token_request(
+            $panel,
+            'POST',
+            '/panel/api/clients/update/' . rawurlencode($email),
+            $clientUpdates,
+            8,
+            __FUNCTION__,
+            $email
+        );
+        $decoded = json_decode($response['body'] ?? '', true);
+        return array('status' => ($response['status'] ?? 0) === 200 && ($decoded['success'] ?? false) === true);
     }
 
     public static function xui_server_status($panel)

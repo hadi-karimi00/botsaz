@@ -178,8 +178,7 @@ final class Ordering
 
     public static function fx_order_modal_html(string $entity, string $modalId): string
     {
-        $defs = self::fx_order_entities();
-        $def = $defs[$entity];
+        $def = self::fx_order_entities()[$entity];
         $e = function ($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); };
         return '<div id="' . $e($modalId) . '" class="modal-overlay ord-overlay" data-order-modal data-entity="' . $e($entity) . '" data-endpoint="order.php" data-csrf="' . $e(\Faoxima\Admin\Web\Support\Csrf::fx_csrf_token()) . '" data-empty="' . $e($def['empty']) . '">'
             . '<div class="modal-box ord-modal" role="dialog" aria-modal="true" aria-labelledby="' . $e($modalId) . '-title">'

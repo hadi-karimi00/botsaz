@@ -22,7 +22,6 @@ final class PanelRuntime
         'configedit',
         'datatextbot',
         'departemanslist',
-        'helpedit',
         'iranpaykeyboard',
         'keyboard_buy',
         'keyboard_stat',
@@ -37,6 +36,7 @@ final class PanelRuntime
         'list_departman',
         'lottery',
         'nowpayment_setting_keyboard',
+        'optionConnector',
         'optionGuard',
         'optionJovad',
         'optionManualsale',
@@ -79,7 +79,6 @@ final class PanelRuntime
         $configedit = &$__fxScope['configedit'];
         $datatextbot = &$__fxScope['datatextbot'];
         $departemanslist = &$__fxScope['departemanslist'];
-        $helpedit = &$__fxScope['helpedit'];
         $iranpaykeyboard = &$__fxScope['iranpaykeyboard'];
         $keyboardagent = &$__fxScope['keyboardagent'];
         $keyboardexportdata = &$__fxScope['keyboardexportdata'];
@@ -90,6 +89,7 @@ final class PanelRuntime
         $keyboardtypepanelsubscription = &$__fxScope['keyboardtypepanelsubscription'];
         $list_departman = &$__fxScope['list_departman'];
         $lottery = &$__fxScope['lottery'];
+        $optionConnector = &$__fxScope['optionConnector'];
         $optionGuard = &$__fxScope['optionGuard'];
         $optionJovad = &$__fxScope['optionJovad'];
         $optionManualsale = &$__fxScope['optionManualsale'];
@@ -124,14 +124,14 @@ final class PanelRuntime
             optionwg: $optionwg,
             rxAdminPanelBtn: $rxAdminPanelBtn ?? null,
             rxFxPricingRow: $rxFxPricingRow ?? null,
-            textbotlang: $textbotlang ?? null
+            textbotlang: $textbotlang ?? null,
+            optionConnector: $optionConnector
         );
         \Faoxima\Admin\Keyboard\SupportRoleAndReferrals::handle(
             adminrule: $adminrule,
             affiliates: $affiliates,
             affiliatesAntiFraud: $affiliatesAntiFraud,
             datatextbot: $datatextbot ?? null,
-            helpedit: $helpedit,
             keyboardexportdata: $keyboardexportdata,
             setting: $setting ?? null,
             supportoption: $supportoption,

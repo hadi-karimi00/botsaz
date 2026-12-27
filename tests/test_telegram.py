@@ -38,6 +38,7 @@ async def test_start_and_admin_callback(monkeypatch):
     monkeypatch.setattr(main, "BOT_USERNAME", "seller_bot")
     monkeypatch.setattr(main, "MINIAPP_URL", "https://shop.example.org")
     monkeypatch.setattr(main, "clear_state", AsyncMock())
+    monkeypatch.setattr(main, "setup_hidden", AsyncMock(return_value=False))
     monkeypatch.setattr(
         main, "ensure_user", AsyncMock(return_value=SimpleNamespace(is_banned=False, terms_accepted_at=True))
     )
@@ -124,10 +125,10 @@ def test_seller_and_product_urls_are_distinct():
 
 
 def test_rich_table_keeps_price_and_farsi():
-    data = rich.card("سفارش\nپلن: ساعتی\nمبلغ: 0.00176 دلار").model_dump(mode="json")
+    data = rich.card("سفارش\nپلن: ساعتی\nمبلغ: ۳۰۰ تومان").model_dump(mode="json")
     assert data["is_rtl"] is True
     assert data["blocks"][1]["type"] == "table"
-    assert data["blocks"][1]["cells"][1][1]["text"] == "0.00176 دلار"
+    assert data["blocks"][1]["cells"][1][1]["text"] == "۳۰۰ تومان"
 
 
 @pytest.mark.parametrize("kind", ["photo", "document"])
@@ -147,3 +148,22 @@ async def test_rich_receipt_fallback():
     )
     await rich.deliver(bot, 1, "رسید", markup, media=("document", "id"))
     bot.send_document.assert_awaited_once_with(chat_id=1, document="id", caption="رسید", reply_markup=markup)
+
+
+@pytest.mark.asyncio
+async def test_optional_menu_warning(monkeypatch):
+    alert = AsyncMock()
+    monkeypatch.setattr(readiness, "notify", alert)
+    inst = SimpleNamespace(status="running", id=3, user_id=42, bot_username="shop_bot",
+                           meta={"miniapp_url": "https://shop.example.org/u-1234/app/"})
+    await provisioning.report_result(inst, {"menu_warning": "Telegram setChatMenuButton http_400"}, chat=True)
+    owner, buyer = alert.await_args_list
+    assert "setChatMenuButton" in owner.args[0]
+    assert buyer.kwargs["recipient"] == 42
+    assert "/setmenubutton" in buyer.args[0] and inst.meta["miniapp_url"] in buyer.args[0]
+
+
+def test_telegram_tips_hide_credentials():
+    assert "DNS" not in provisioning.telegram_tip("Telegram setWebhook http_401")
+    assert "AAAA" in provisioning.telegram_tip("Telegram setWebhook dns")
+    assert "private-token" not in provisioning.telegram_tip("Telegram setWebhook private-token")

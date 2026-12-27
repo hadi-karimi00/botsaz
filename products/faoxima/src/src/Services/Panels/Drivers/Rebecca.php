@@ -338,11 +338,11 @@ final class Rebecca
 {
     $config = self::getRebeccaPanelConfig($namePanel);
     if ($config['status'] === false) {
-        return $config;
+        return $config + ['no_mutation' => true];
     }
     $serviceResult = self::rebeccaResolveServiceId($namePanel, $serviceValue);
     if ($serviceResult['status'] === false) {
-        return $serviceResult;
+        return $serviceResult + ['no_mutation' => true];
     }
     $payload = [
         "username" => $username,
@@ -660,7 +660,7 @@ final class Rebecca
     $ch = curl_init($url);
     $fp = @fopen($destPath, 'wb');
     if ($fp === false) {
-        curl_close($ch);
+        unset($ch);
         return false;
     }
     $timeoutInfo = \Faoxima\Services\Panels\PanelHttp::faoxima_panel_timeout_info();
@@ -671,10 +671,11 @@ final class Rebecca
         CURLOPT_CONNECTTIMEOUT => (int) $timeoutInfo['connect_timeout'],
         CURLOPT_SSL_VERIFYPEER => true,
     ]);
+    \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, $url);
     $success = curl_exec($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $error = curl_error($ch);
-    curl_close($ch);
+    unset($ch);
     fclose($fp);
 
     if (!$success || $httpCode >= 400 || (int) @filesize($destPath) === 0) {

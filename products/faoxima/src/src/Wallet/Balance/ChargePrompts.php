@@ -35,7 +35,7 @@ final class ChargePrompts
         $bakinfos = json_encode([
             'inline_keyboard' => [
                 [
-                    \Faoxima\Telegram\Keyboard\LayoutFunctions::rx_kb_style(['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "account"], 'backinfo', $_rx_acc_styles),
+                    \Faoxima\Telegram\Keyboard\LayoutFunctions::rx_kb_style(['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "account", '_rxcolor' => 'navigation:account_back', '_rxsk' => 'backinfo', '_rxkeep' => true], 'backinfo', $_rx_acc_styles),
                 ]
             ]
         ]);
@@ -80,21 +80,18 @@ final class ChargePrompts
 
         $__discEligibleCharge = class_exists('Faoxima\Orders\Discounts\DiscountRules') ? \Faoxima\Orders\Discounts\DiscountRules::hasEligible(\Faoxima\Api\Runtime\Db::pdo(), 'charge', '', '', '', $user) : false;
         if (!$__discEligibleCharge) {
-            global $step_payment;
-            sendmessage($from_id, $textbotlang['users']['Balance']['selectPatment'], $step_payment, 'HTML');
+            global $pdo, $step_payment;
+            $paymentMethods = \Faoxima\Telegram\Keyboard\PaymentMethods::forWalletCharge($step_payment, $pdo, $from_id, (int) $amount);
+            sendmessage($from_id, $textbotlang['users']['Balance']['selectPatment'], $paymentMethods, 'HTML');
             \Faoxima\Telegram\Navigation\Steps::step('get_step_payment', $from_id);
             return true;
         }
 
         $__askdisc = json_encode([
-            'inline_keyboard' => [
-                [
-                    ['text' => $datatextbot['dyn_wallet_prompt_has_discount_yes'] ?? "✅ بله، کد تخفیف دارم", 'callback_data' => "chargehasdiscount"],
-                ],
-                [
-                    ['text' => $datatextbot['dyn_wallet_prompt_has_discount_no'] ?? "➡️ خیر، ادامه به پرداخت", 'callback_data' => "chargenodiscount"],
-                ]
-            ]
+            'inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('wallet_discount_choice', [
+                'has_discount' => ['text' => $datatextbot['dyn_wallet_prompt_has_discount_yes'] ?? "✅ بله، کد تخفیف دارم", 'callback_data' => "chargehasdiscount"],
+                'no_discount' => ['text' => $datatextbot['dyn_wallet_prompt_has_discount_no'] ?? "➡️ خیر، ادامه به پرداخت", 'callback_data' => "chargenodiscount"],
+            ], [['has_discount'], ['no_discount']])
         ]);
         sendmessage($from_id, $datatextbot['dyn_wallet_prompt_ask_has_discount'] ?? "🎁 آیا برای شارژ کیف پول کد تخفیف دارید؟", $__askdisc, 'HTML');
         \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);

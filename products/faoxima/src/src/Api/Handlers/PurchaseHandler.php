@@ -28,21 +28,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $confirmation
             );
             if ($original !== null) {
-                $invoice = \Faoxima\Api\Runtime\Db::fetchOne('SELECT Service_location, Status FROM invoice WHERE id_invoice = ? AND id_user = ?',
-                    [$original, (string) $this->user['id']]);
-                if (in_array($invoice['Status'] ?? '', ['processing', 'manual_review'], true)) {
-                    $originalPanel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
-                    if (is_array($originalPanel)) {
-                        try {
-                            \Faoxima\Services\Fulfillment\Purchase::recoverWalletInvoice(
-                                \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $original, new ManagePanel(), $originalPanel
-                            );
-                        } catch (Throwable $error) {
-                            \Faoxima\Api\Runtime\Logger::warn('Wallet purchase read-back needs review', ['order_id' => $original]);
-                        }
-                    }
-                }
-                \Faoxima\Api\Runtime\Response::fail(409, 'این درخواست خرید قبلاً ثبت شده است. سفارش را با شناسه زیر پیگیری کنید.', ['operation_id' => $original]);
+                $this->respondWithWalletPurchase($original, new ManagePanel());
                 return;
             }
         }
@@ -107,6 +93,11 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         if (empty($customService)) {
             $product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($product, $panel);
         }
+        $autoListProduct = empty($customService) ? $product : null;
+        $autoSubtotal = $product['price_product'];
+        $autoQuote = $autoListProduct !== null
+            ? \Faoxima\Orders\Discounts\ProductDiscount::resolve($autoListProduct, $panel, \Faoxima\Orders\Discounts\ProductDiscount::regularPrice($autoListProduct, $panel, (int)($this->user['pricediscount'] ?? 0)))
+            : null;
         if (!empty($customService)) {
             try {
                 $panel = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_api_quote_panel($panel, $this->user, $product, 'buy', \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code'));
@@ -115,14 +106,25 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
         if (\Faoxima\Orders\Pricing\CustomDuration::fx_custom_quote_context($panel, $fxKinds) !== null && !\Faoxima\Orders\Pricing\ExchangePricing::fxQuoteTokenValid(\Faoxima\Api\Runtime\Input::string($this->data, 'fx_quote'), $panel, $fxKinds)) {
-            $fxDisplayPrice = empty($customService)
-                ? \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(\Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount($product['price_product'], (int)($this->user['pricediscount'] ?? 0)), $panel, $fxKinds)
+            $fxDisplayPrice = $autoQuote !== null
+                ? $autoQuote['final_price']
                 : $panel['_custom_quote_total'];
             $changed = \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiObj($fxDisplayPrice, \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, $fxKinds));
+            if ($autoQuote !== null) {
+                $changed += \Faoxima\Orders\Discounts\ProductDiscount::apiFields($autoQuote);
+            } elseif (isset($panel['_custom_quote_auto']) && is_array($panel['_custom_quote_auto'])) {
+                $changed += \Faoxima\Orders\Discounts\ProductDiscount::apiFields($panel['_custom_quote_auto']);
+            }
             if (!empty($customService)) {
                 $changed['price_per_gb'] = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_resolve($panel, $this->user['agent'] ?? 'f', $product['Volume_constraint'], $product['Service_time'])['price_per_gb'];
                 $changed['duration_pricing'] = \Faoxima\Orders\Pricing\CustomDuration::fx_duration_config($panel, $this->user['agent'] ?? 'f')['enabled'];
             }
+            \Faoxima\Api\Runtime\Response::fail(409, \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiMessage(), $changed);
+        }
+        $quotedPrice = \Faoxima\Api\Runtime\Input::string($this->data, 'quoted_price');
+        if ($autoQuote !== null && $quotedPrice !== '' && (!is_numeric($quotedPrice) || (int) round((float) $quotedPrice) !== (int) round((float) $autoQuote['final_price']))) {
+            $changed = \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiObj($autoQuote['final_price'], \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, $fxKinds))
+                + \Faoxima\Orders\Discounts\ProductDiscount::apiFields($autoQuote);
             \Faoxima\Api\Runtime\Response::fail(409, \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiMessage(), $changed);
         }
         $fxListPrice = (float) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($product['price_product'], $panel, $fxKinds);
@@ -141,6 +143,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         $discountCode = \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code');
         $discPriceBefore = null;
         $discPriceAfter = null;
+        $discLog = null;
         if ($discountCode !== '') {
             $dv = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(\Faoxima\Api\Runtime\Db::pdo(),
                 $discountCode,
@@ -157,7 +160,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             $product['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(\Faoxima\Orders\Discounts\DiscountRules::applyToPrice($dv['row'], $discPriceBefore), $panel, $fxKinds);
             $discPriceAfter = (float)$product['price_product'];
             $discAmount = $discPriceBefore - $discPriceAfter;
-            \Faoxima\Orders\Discounts\DiscountRules::logOrderDiscount(\Faoxima\Api\Runtime\Db::pdo(), [
+            $discLog = [
                 'id_user' => $this->user['id'],
                 'code' => $discountCode,
                 'kind' => 'sell',
@@ -167,22 +170,40 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'discount_amount' => $discAmount,
                 'price_after' => $discPriceAfter,
                 'section' => 'buy',
-            ]);
+            ];
         }
 
 
         $product['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($product['price_product'], $panel, $fxKinds);
-        $fxSnapshot = \Faoxima\Orders\Pricing\ExchangePricing::fxPricingSnapshot($panel, $fxKinds, $fxBasePrice, $product['price_product'], $fxListPrice - (float) $product['price_product'], ['product' => (string)($product['code_product'] ?? ''), 'source_channel' => 'miniapp']);
+        $autoQuote = \Faoxima\Orders\Discounts\ProductDiscount::resolveFor('buy', $panel, $fxKinds, $autoSubtotal, $product['price_product'], $autoListProduct, 1,
+            empty($customService) ? null : \Faoxima\Orders\Pricing\CustomDuration::fx_custom_breakdown($panel, (string) ($this->user['agent'] ?? 'f'), $product['Volume_constraint'] ?? 0, $product['Service_time'] ?? 0));
+        $autoApplied = !empty($autoQuote['applied']);
+        if ($autoApplied) {
+            $product['price_product'] = $autoQuote['final_price'];
+            $discountCode = '';
+            $discPriceBefore = null;
+            $discLog = null;
+        }
+        if ($discLog !== null) {
+            \Faoxima\Orders\Discounts\DiscountRules::logOrderDiscount(\Faoxima\Api\Runtime\Db::pdo(), $discLog);
+        }
+        $invoiceDiscountAmount = $autoApplied ? (string) $autoQuote['discount_amount'] : ($discPriceBefore !== null ? (string)$discAmount : '0');
+        $invoicePriceBeforeDiscount = $autoApplied ? (string) $autoQuote['list_price'] : ($discPriceBefore !== null ? (string)$discPriceBefore : null);
+        $fxSnapshotExtra = ['product' => (string)($product['code_product'] ?? ''), 'source_channel' => 'miniapp'];
+        if ($autoApplied) {
+            $fxSnapshotExtra['product_discount'] = \Faoxima\Orders\Discounts\ProductDiscount::snapshot($autoQuote);
+        }
+        $fxSnapshot = \Faoxima\Orders\Pricing\ExchangePricing::fxPricingSnapshot($panel, $fxKinds, $fxBasePrice, $product['price_product'], $fxListPrice - (float) $product['price_product'], $fxSnapshotExtra);
 
         if (!empty($customService)) {
             $fxSnapshot = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_snapshot($panel, $this->user['agent'] ?? 'f', $product['Volume_constraint'], $product['Service_time'], $product['price_product'], $fxSnapshot);
         }
 
-        $existingOrder = \Faoxima\Services\Fulfillment\Purchase::outstandingWalletInvoice(
-            \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], (string) $panel['name_panel'], $product, $discountCode
+        $existingOrder = \Faoxima\Services\Fulfillment\Purchase::blockingWalletInvoice(
+            \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], (string) $panel['name_panel'], (string) $product['name_product']
         );
         if ($existingOrder !== null) {
-            \Faoxima\Api\Runtime\Response::fail(503, 'وضعیت برداشت مشخص نیست؛ با شناسه سفارش با پشتیبانی در ارتباط باشید.', ['operation_id' => $existingOrder]);
+            $this->respondWithWalletPurchase($existingOrder, $managePanel);
             return;
         }
         $orderId = bin2hex(random_bytes(4));
@@ -272,8 +293,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                         ':symbolic_limit_enabled' => (string)($product['symbolic_limit_enabled'] ?? '0'),
                         ':symbolic_limit_users'   => (string)(int)($product['symbolic_limit_users'] ?? 0),
                         ':discount_code' => $discountCode !== '' ? $discountCode : null,
-                        ':discount_amount' => $discPriceBefore !== null ? (string)$discAmount : '0',
-                        ':price_before_discount' => $discPriceBefore !== null ? (string)$discPriceBefore : null,
+                        ':discount_amount' => $invoiceDiscountAmount,
+                        ':price_before_discount' => $invoicePriceBeforeDiscount,
                     ]
                 );
             } catch (Throwable $e) {
@@ -284,8 +305,11 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 \Faoxima\Api\Runtime\Response::serverError(\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_invoice_save_failed', 'خطا در ذخیره فاکتور'));
             }
             \Faoxima\Orders\Pricing\ExchangePricing::fxStoreInvoiceSnapshot($orderId, $fxSnapshot);
+            if ($autoApplied) {
+                \Faoxima\Orders\Discounts\ProductDiscount::recordOnInvoice((string) $orderId, (int) $autoQuote['percent'], $autoQuote['list_price'], $autoQuote['final_price']);
+            }
 
-            $opened = $this->openCheckout('getconfigafterpay', 'getconfigafterpay|' . $usernameAc, (string) $usernameAc, (int) round((float) $product['price_product']), ['order_id' => $orderId]);
+            $opened = $this->openCheckout('getconfigafterpay', 'getconfigafterpay|' . $usernameAc, (string) $usernameAc, (int) round((float) $product['price_product']), ['order_id' => $orderId, 'discount_code' => $discountCode]);
             $amountDue = (int) $opened['checkout']['external_amount'];
 
             \Faoxima\Api\Runtime\Logger::debug('Direct-buy initiated', [
@@ -373,8 +397,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                     ':symbolic_limit_enabled' => (string)($product['symbolic_limit_enabled'] ?? '0'),
                     ':symbolic_limit_users'   => (string)(int)($product['symbolic_limit_users'] ?? 0),
                     ':discount_code' => $discountCode !== '' ? $discountCode : null,
-                    ':discount_amount' => $discPriceBefore !== null ? (string)$discAmount : '0',
-                    ':price_before_discount' => $discPriceBefore !== null ? (string)$discPriceBefore : null,
+                    ':discount_amount' => $invoiceDiscountAmount,
+                    ':price_before_discount' => $invoicePriceBeforeDiscount,
                 ]
             );
         } catch (Throwable $e) {
@@ -384,6 +408,9 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
             \Faoxima\Api\Runtime\Logger::exception($e, 'Invoice insert failed', ['user_id' => $this->user['id']]);
             \Faoxima\Api\Runtime\Response::serverError('خطا در ذخیره فاکتور');
+        }
+        if ($autoApplied) {
+            \Faoxima\Orders\Discounts\ProductDiscount::recordOnInvoice((string) $orderId, (int) $autoQuote['percent'], $autoQuote['list_price'], $autoQuote['final_price']);
         }
         $expireTs = $serviceTime > 0 ? strtotime('+' . $serviceTime . ' days') : 0;
 
@@ -409,13 +436,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
         if (empty($charge['ok'])) {
             if (!empty($charge['existing_invoice'])) {
-                try {
-                    \Faoxima\Services\Fulfillment\Purchase::recoverWalletInvoice(
-                        \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $charge['existing_invoice'], $managePanel, $panel
-                    );
-                } catch (Throwable $error) {
-                    \Faoxima\Api\Runtime\Logger::warn('Wallet purchase read-back needs review', ['order_id' => $charge['existing_invoice']]);
-                }
+                $this->respondWithWalletPurchase((string) $charge['existing_invoice'], $managePanel);
+                return;
             }
             \Faoxima\Api\Runtime\Logger::warn('Atomic balance charge failed at purchase', [
                 'user_id'  => $this->user['id'],
@@ -456,6 +478,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                     \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], (string) $orderId,
                     $balanceChargedAtomically ? $priceToCharge : 0, $discountCode, 'بازگشت وجه به دلیل خطای انبار'
                 );
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $this->user['id'], $orderId);
                 if ($refund === 'failed') {
                     \Faoxima\Api\Runtime\Logger::critical('Purchase stock refund needs review', ['order_id' => $orderId]);
                     \Faoxima\Api\Runtime\Response::fail(503, 'بازگشت وجه تکمیل نشد؛ لطفاً با شناسه پیگیری با پشتیبانی در ارتباط باشید.', ['operation_id' => (string) $orderId]);
@@ -526,9 +549,11 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                     'is_stock'          => true,
                 ],
             ];
-            \Faoxima\Services\Fulfillment\WalletPurchaseEffects::send(
+            if (\Faoxima\Services\Fulfillment\WalletPurchaseEffects::send(
                 \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $orderId, 'delivery', static fn () => true
-            );
+            )) {
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::SERVICE_DELIVERED, $this->user['id'], $orderId);
+            }
             if (method_exists(\Faoxima\Api\Runtime\MiniApp::class, '__miniapp_emit')) {
                 \Faoxima\Api\Runtime\MiniApp::__miniapp_emit(200, $payload);
             } else {
@@ -563,18 +588,14 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                     \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], (string) $orderId, 'manual_review'
                 );
             }
-            $this->reportToChannel(\Faoxima\Telegram\Support\Texts::faoxima_render_text(\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_create_user_uncertain_report_tpl', "⚠️ وضعیت ساخت سرویس در پنل نامشخص است\n<blockquote>آیدی کاربر : {user_id}</blockquote>\n<blockquote>نام کاربری : {username}</blockquote>\n<blockquote>پنل : {panel_name}</blockquote>"), [
-                'user_id' => $this->user['id'],
-                'username' => $usernameAc,
-                'panel_name' => $panel['name_panel'],
-            ]), $errorReport);
             \Faoxima\Api\Runtime\Logger::critical('createUser outcome uncertain after wallet charge; no refund issued', [
                 'user_id' => $this->user['id'],
                 'order_id' => $orderId,
                 'panel' => $panel['name_panel'],
                 'username' => $usernameAc,
             ]);
-            \Faoxima\Api\Runtime\Response::fail(503, 'وضعیت ساخت سرویس مشخص نیست. مبلغ از کیف پول کسر شده و مورد در حال بررسی است؛ لطفاً با پشتیبانی در ارتباط باشید.');
+            $this->respondWithWalletPurchase($orderId, $managePanel, false);
+            return;
         }
 
         if (empty($remote['username'])) {
@@ -593,7 +614,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             );
             if ($refund === 'failed') {
                 \Faoxima\Api\Runtime\Logger::critical('Purchase provider refund needs review', ['order_id' => $orderId]);
-                \Faoxima\Api\Runtime\Response::fail(503, 'بازگشت وجه تکمیل نشد؛ لطفاً با شناسه پیگیری با پشتیبانی در ارتباط باشید.', ['operation_id' => (string) $orderId]);
+                $this->respondWithWalletPurchase($orderId, $managePanel, false);
                 return;
             }
 
@@ -605,7 +626,12 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             ]);
             $this->reportToChannel($errorText, $errorReport);
 
-            \Faoxima\Api\Runtime\Response::serverError(\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_create_user_failed_customer', 'خطایی در ساخت اشتراک رخ داده است با پشتیبانی در ارتباط باشید'));
+            \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $this->user['id'], $orderId);
+            if ($refund === 'refunded' && $balanceChargedAtomically) {
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::REFUND, $this->user['id'], $orderId);
+            }
+            $this->respondWithWalletPurchase($orderId, $managePanel, false);
+            return;
         }
 
         if (!empty($remote['renamed_from'])) {
@@ -738,7 +764,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                         $this->user['id'],
                         $backgroundImage,
                         false,
-                        $deliveryResult
+                        $deliveryResult,
+                        successMedia: true
                     );
                 }
                 return !empty($deliveryResult['ok']) || $cardSent;
@@ -860,6 +887,52 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         exit;
     }
 
+    private function respondWithWalletPurchase(string $orderId, ManagePanel $provider, bool $recover = true): void
+    {
+        $userId = (string) $this->user['id'];
+        $sql = "SELECT i.Service_location, i.Status, i.username, o.status AS operation_status, o.price
+            FROM invoice i JOIN service_other o ON o.value = i.id_invoice AND o.id_user = i.id_user
+            WHERE i.id_invoice = ? AND i.id_user = ? AND o.type = 'wallet_purchase' LIMIT 1";
+        $invoice = \Faoxima\Api\Runtime\Db::fetchOne($sql, [$orderId, $userId]);
+        if ($recover && in_array($invoice['Status'] ?? '', ['processing', 'manual_review'], true)) {
+            $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
+            if (is_array($panel)) {
+                try {
+                    \Faoxima\Services\Fulfillment\Purchase::recoverWalletInvoice(
+                        \Faoxima\Api\Runtime\Db::pdo(), $userId, $orderId, $provider, $panel
+                    );
+                } catch (Throwable $error) {
+                    \Faoxima\Api\Runtime\Logger::warn('Wallet purchase read-back needs review', ['order_id' => $orderId]);
+                }
+                $invoice = \Faoxima\Api\Runtime\Db::fetchOne($sql, [$orderId, $userId]);
+            }
+        }
+
+        $state = match ($invoice['Status'] ?? null) {
+            'active', 'send_on_hold' => 'ready',
+            'processing', 'manual_review', null => 'pending',
+            'Unsuccessful' => ($invoice['operation_status'] ?? '') === 'refunded' ? 'refunded' : 'recorded',
+            default => 'recorded',
+        };
+        if ($state === 'pending' && is_array($invoice)) {
+            \Faoxima\Admin\Telegram\WalletPurchaseReview::notify(\Faoxima\Api\Runtime\Db::pdo(), $orderId);
+        }
+        $template = match ($state) {
+            'ready' => 'service_wallet_purchase_ready',
+            'refunded' => 'service_wallet_purchase_closed',
+            'pending' => \Faoxima\Services\Fulfillment\Purchase::walletPendingTemplate(
+                (string) ($invoice['operation_status'] ?? ''), $invoice['price'] ?? 0
+            ),
+            default => 'service_wallet_purchase_recorded',
+        };
+        $message = strip_tags(\Faoxima\Telegram\Support\MessageTemplates::plain($template, ['invoice' => $orderId]));
+        $details = ['code' => 'wallet_purchase_status', 'purchase_state' => $state, 'operation_id' => $orderId];
+        if ($state === 'ready') {
+            $details['username'] = (string) ($invoice['username'] ?? '');
+        }
+        \Faoxima\Api\Runtime\Response::fail(409, $message, $details);
+    }
+
     private function sendInfoCardNotification(
         array $panel,
         $remote,
@@ -881,7 +954,6 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             return false;
         }
 
-        $rootDir = defined('REFACTORED_LEGACY_ROOT') ? REFACTORED_LEGACY_ROOT : dirname(__DIR__, 3);
         if (!method_exists(\Faoxima\Telegram\Support\InfoCardRenderer::class, 'createServiceInfoCard') || !function_exists('telegram')) {
             return false;
         }
@@ -915,26 +987,22 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             'total_bytes'    => $totalBytes,
             'days_left'      => $serviceTime,
             'unlimited_time' => $serviceTime === 0,
+            'qr_payload'     => $subLink,
         ];
 
         $color = method_exists(\Faoxima\Telegram\Support\InfoCardRenderer::class, 'getInfoCardColor') ? \Faoxima\Telegram\Support\InfoCardRenderer::getInfoCardColor() : 'yellow';
-        $outPath = $rootDir . DIRECTORY_SEPARATOR . 'infocard_' . $this->user['id'] . '_' . bin2hex(random_bytes(3)) . '.png';
-
         try {
-            $written = \Faoxima\Telegram\Support\InfoCardRenderer::createServiceInfoCard($params, $color, $outPath);
+            $outPath = \Faoxima\Telegram\Support\InfoCardRenderer::createServiceInfoCard($params, $color);
         } catch (Throwable $e) {
             \Faoxima\Api\Runtime\Logger::warn('createServiceInfoCard threw', ['err' => $e->getMessage()]);
             return false;
         }
-        if ($written === false || !is_file($outPath)) {
+        if ($outPath === false || !is_file($outPath)) {
             return false;
         }
 
 
         $__kbPurchaseRows = [];
-        if (!method_exists(\Faoxima\Telegram\Support\InfoCardRenderer::class, 'isQrDisabled') || !\Faoxima\Telegram\Support\InfoCardRenderer::isQrDisabled()) {
-            $__kbPurchaseRows[] = [['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_qr_code_btn', '📷 دریافت QR Code'), 'callback_data' => 'infocard_qr_' . $orderId]];
-        }
         if (method_exists(\Faoxima\Services\Delivery\ServiceDelivery::class, 'rxDeliveryAvailability')) {
             $availability = \Faoxima\Services\Delivery\ServiceDelivery::rxDeliveryAvailability($panel, $configList, $subLink);
             if (!empty($availability['config'])) {
@@ -950,6 +1018,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         $__kbPurchaseRows[] = [['text' => '📚 مشاهده آموزش استفاده ', 'callback_data' => 'helpbtn']];
 
         $keyboard = json_encode(['inline_keyboard' => $__kbPurchaseRows], JSON_UNESCAPED_UNICODE);
+        $caption = \Faoxima\Telegram\Media\EventMedia::leadDelivery($this->user['id'], $orderId, $caption);
 
         try {
             rxSendMediaWithCaption('sendphoto', [

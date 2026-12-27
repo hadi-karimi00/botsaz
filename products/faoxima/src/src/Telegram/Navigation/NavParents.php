@@ -53,6 +53,7 @@ final class NavParents
                 'gw_blupal'                 => 'finance',
                 'gw_variza'                 => 'finance',
                 'gw_abangateway'            => 'finance',
+                'gw_residesh'            => 'finance',
                 'gw_atlaspay'               => 'finance',
                 'gw_zarinpal'               => 'finance',
                 'gw_plisio'                 => 'finance',
@@ -174,12 +175,19 @@ final class NavParents
                 'helpvariza'                => 'gw_variza',
                 'gettextvariza'             => 'gw_variza',
                 'urlabangateway'            => 'gw_abangateway',
+                'urlresidesh'            => 'gw_residesh',
                 'apiabangateway'            => 'gw_abangateway',
+                'apiresidesh'            => 'gw_residesh',
                 'getcashabangateway'        => 'gw_abangateway',
+                'getcashresidesh'        => 'gw_residesh',
                 'getmainabangateway'        => 'gw_abangateway',
+                'getmainresidesh'        => 'gw_residesh',
                 'getmaxabangateway'         => 'gw_abangateway',
+                'getmaxresidesh'         => 'gw_residesh',
                 'helpabangateway'           => 'gw_abangateway',
+                'helpresidesh'           => 'gw_residesh',
                 'gettextabangateway'        => 'gw_abangateway',
+                'gettextresidesh'        => 'gw_residesh',
                 'apiatlaspay'               => 'gw_atlaspay',
                 'getcashatlaspay'           => 'gw_atlaspay',
                 'getmainatlaspay'           => 'gw_atlaspay',
@@ -242,18 +250,11 @@ final class NavParents
                 'getidTrustRemove'          => 'gw_cart_auto',
 
                 'getdiscont'                => 'featnav_affiliates',
-                'getfirstdiscount'          => 'shop',
-                'getlimitcode'              => 'shop',
-                'getlocdiscount'            => 'shop',
-                'getproductdiscount'        => 'shop',
-                'gettimediscount'           => 'shop',
                 'gettypeagentoflist'        => 'shop',
-                'gettypecodeagent'          => 'shop',
-                'getuseuser'                => 'shop',
                 'getmaxbuyagent'            => 'shop',
                 'getpercentuser'            => 'shop',
+                'codemgr_input'             => 'shop',
                 'setpercentage'             => 'featnav_affiliates',
-                'get_price_codesell'        => 'shop',
                 'get_price_Negative'        => 'shop',
                 'Negative_Balance'          => 'shop',
                 'getagent'                  => 'shop',
@@ -297,6 +298,7 @@ final class NavParents
                 'gettimereset'              => 'products',
                 'getnote'                   => 'products',
                 'endstep'                   => 'products',
+                'prodwiz_input'             => 'products',
                 'selectloc'                 => 'products',
                 'remove-product'            => 'products',
                 'getaddpricepeoductloc'     => 'products',
@@ -379,10 +381,7 @@ final class NavParents
                 'getprotocolx_ui'           => 'PanelMenu',
                 'getinboundiid'             => 'PanelMenu',
                 'getnameremove'             => 'PanelMenu',
-                'getusage_coefficient'      => 'PanelMenu',
                 'setinboundandprotocol'     => 'PanelMenu',
-                'getnamenode'               => 'PanelMenu',
-                'getipnodeset'              => 'PanelMenu',
                 'getnamecustom'             => 'PanelMenu',
                 'getprotocoldisable'        => 'PanelMenu',
                 'getconfigtext'             => 'PanelMenu',
@@ -395,6 +394,7 @@ final class NavParents
                 'switchtype_guard_api_key'  => 'PanelMenu',
                 'switchtype_remna_token'    => 'PanelMenu',
                 'switchtype_rebecca_api_key' => 'PanelMenu',
+                'switchtype_connector_api_key' => 'PanelMenu',
                 'switchtype_pasarguard_api_key' => 'PanelMenu',
                 'switchtype_pasarguard_auth_method' => 'PanelMenu',
                 'switchtype_pasarguard_username' => 'PanelMenu',
@@ -417,6 +417,7 @@ final class NavParents
                 'edit_miniapp_suggest_text' => 'settings',
                 'accountwallet'             => 'settings',
 
+                'tutorial_input'            => 'help',
                 'getnameforedite'           => 'help',
                 'changenamehelp'            => 'help_edit',
                 'changecategoryhelp'        => 'help_edit',
@@ -488,7 +489,7 @@ final class NavParents
         if (strpos($step, 'get_remna_') === 0) {
             return 'PanelMenu';
         }
-        if (strpos($step, 'cronjob_get_hour-') === 0) {
+        if (strpos($step, 'cronjob_get_hour-') === 0 || strpos($step, 'cronjob_set_value-') === 0) {
             return 'cronjobs';
         }
         return null;
@@ -506,7 +507,7 @@ final class NavParents
                 'featcat_lottery', 'featcat_antispam', 'featcat_redis',
                 'featnav_affiliates', 'affiliates_antifraud_menu', 'featnav_changeloc',
                 'gw_cart', 'gw_cart_auto', 'gw_trnado', 'gw_tonpay', 'gw_rialit', 'gw_tetraminator', 'gw_cubepay', 'gw_blupal',
-                'gw_variza', 'gw_abangateway',
+                'gw_variza', 'gw_abangateway', 'gw_residesh',
                 'gw_atlaspay',
                 'gw_zarinpal', 'gw_plisio', 'gw_iranpay', 'gw_tron', 'gw_star', 'gw_nowpayment',
             ]);
@@ -577,8 +578,12 @@ final class NavParents
                     'variza_apikey'          => 'gw_variza',
                     'variza_webhooksecret'   => 'gw_variza',
                     'abangateway_name'       => 'gw_abangateway',
+                    'residesh_name'       => 'gw_residesh',
                     'abangateway_url'        => 'gw_abangateway',
+                    'residesh_url'        => 'gw_residesh',
                     'abangateway_apikey'     => 'gw_abangateway',
+                    'residesh_apikey'     => 'gw_residesh',
+                    'residesh_notice'        => 'gw_residesh',
                     'atlaspay_apikey'        => 'gw_atlaspay',
                     'atlaspay_paymode'       => 'gw_atlaspay',
                     'atlaspay_account'       => 'gw_atlaspay',
@@ -725,7 +730,7 @@ final class NavParents
     {
         global $keyboardadmin, $adminUsersMenu, $adminPanelsMenu, $adminChannelMenu,
                $shopkeyboard, $keyboard_shop_manage, $keyboard_Category_manage,
-               $change_product, $setting_panel, $keyboardhelpadmin, $helpedit,
+               $change_product, $setting_panel, $keyboardhelpadmin,
                $channelkeyboard, $supportcenter, $textbotlang, $user,
                $affiliates, $affiliatesAntiFraud, $keyboardchangelimit, $autoconfirm_advanced_keyboard,
                $CartManage, $trnado, $tonpay, $rialit, $cubepay, $blupal, $atlaspay, $keyboardzarinpal,
@@ -811,8 +816,8 @@ final class NavParents
                 return true;
 
             case 'product_editor':
-                \Faoxima\Telegram\Navigation\Steps::step('product_editor', $from_id);
-                $send(isset($change_product) ? $change_product : (isset($keyboard_shop_manage) ? $keyboard_shop_manage : $fallback), $msg);
+                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                $send(isset($keyboard_shop_manage) ? $keyboard_shop_manage : $fallback, $sel);
                 return true;
 
             case 'categories':
@@ -854,7 +859,14 @@ final class NavParents
 
             case 'cronjobs':
                 if (method_exists(\Faoxima\Core\Cron\Schedules::class, 'buildCronJobsKeyboard')) {
-                    $send(\Faoxima\Core\Cron\Schedules::buildCronJobsKeyboard(), $msg);
+                    $cronPage = 1;
+                    $cronStep = (string) ($user['step'] ?? '');
+                    if (preg_match('/^cronjob_set_value-(\d{1,6})$/D', $cronStep, $cronMatch)) {
+                        $cronPage = (int) $cronMatch[1];
+                    } elseif (preg_match('/^cronjob_get_hour-(lottery|statusday)(?:-(\d{1,6}))?$/D', $cronStep, $cronMatch)) {
+                        $cronPage = (int) ($cronMatch[2] ?? \Faoxima\Core\Cron\Schedules::cronJobsPageOf($cronMatch[1]));
+                    }
+                    $send(\Faoxima\Core\Cron\Schedules::buildCronJobsKeyboard($cronPage), $msg);
                     \Faoxima\Telegram\Navigation\Steps::step('admin_nav_cron_jobs', $from_id);
                     self::rxNavSetState($from_id, 'cronjobs');
                     return true;
@@ -862,13 +874,9 @@ final class NavParents
                 return self::rxRenderMenuState('featcat_crons', $from_id);
 
             case 'help':
+            case 'help_edit':
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 $send(isset($keyboardhelpadmin) ? $keyboardhelpadmin : $fallback, $msg);
-                return true;
-
-            case 'help_edit':
-                $send(isset($helpedit) ? $helpedit : (isset($keyboardhelpadmin) ? $keyboardhelpadmin : $fallback), $sel);
-                \Faoxima\Telegram\Navigation\Steps::step('help_edit', $from_id);
                 return true;
 
             case 'channel_manage':
@@ -965,6 +973,7 @@ final class NavParents
             'cubepay'                     => 'gw_cubepay',
             'blupal'                      => 'gw_blupal',
             'abangateway'                 => 'gw_abangateway',
+            'residesh'                 => 'gw_residesh',
             'atlaspay'                    => 'gw_atlaspay',
             'NowPaymentsManage'           => 'gw_plisio',
             'nowpayment_setting_keyboard' => 'gw_nowpayment',
@@ -1056,7 +1065,7 @@ final class NavParents
             'aqaye_backmenu', 'plisio_backmenu', 'help_backmenu', 'feat_backmenu',
             'ch_backmenu', 'set_backmenu', 'shop_backmenu', 'cat_back', 'shopitem_back',
             'usershub_backmenu', 'panelshub_backmenu', 'channelhub_backmenu', 'wallet_backmenu',
-            'tonpay_backmenu', 'cubepay_backmenu', 'blupal_backmenu', 'variza_backmenu', 'abangateway_backmenu', 'atlaspay_backmenu',
+            'tonpay_backmenu', 'cubepay_backmenu', 'blupal_backmenu', 'variza_backmenu', 'abangateway_backmenu', 'residesh_backmenu', 'atlaspay_backmenu',
             'rialit_backmenu',
         ]);
         $seen = [];

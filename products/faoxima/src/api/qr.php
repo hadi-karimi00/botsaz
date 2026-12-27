@@ -2,24 +2,11 @@
 
 declare(strict_types=1);
 
-// legacy runtime bootstrap (global scope): config.php, function.php, botapi.php, ini and output buffering
-$__projectRoot = dirname(__DIR__);
-$__bgMtime = 0;
-foreach (['/images.jpeg', '/images.jpg', '/custom.jpg', '/custom.jpeg'] as $__bgRel) {
-    $__bgFull = $__projectRoot . $__bgRel;
-    if (is_file($__bgFull)) {
-        $__bgMtime = max($__bgMtime, (int) @filemtime($__bgFull));
-    }
-}
-$__etag = '"qr-' . md5(($_SERVER['QUERY_STRING'] ?? '') . '|' . $__bgMtime) . '"';
-header('Cache-Control: public, max-age=300, must-revalidate');
-header('ETag: ' . $__etag);
-if (($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $__etag) {
-    http_response_code(304);
-    exit;
-}
+use Faoxima\Api\Endpoints\Qr;
+use Faoxima\Telegram\Support\QrTemplate;
 
 $__qrRootDir = dirname(__DIR__);
+require_once $__qrRootDir . '/src/bootstrap.php';
 if (is_file($__qrRootDir . '/config.php') && is_file($__qrRootDir . '/function.php')) {
     @require_once $__qrRootDir . '/config.php';
     @require_once $__qrRootDir . '/function.php';
@@ -50,6 +37,18 @@ if ($size > 800) $size = 800;
 
 $style = isset($_GET['style']) ? strtolower((string)$_GET['style']) : 'plain';
 
+$backgroundPath = ($_GET['bg'] ?? '') === '0' ? null : Qr::backgroundPath($__qrRootDir);
+$backgroundVersion = $backgroundPath === null ? '' : basename($backgroundPath) . '|' . filemtime($backgroundPath);
+if ($backgroundPath !== null && QrTemplate::matches($backgroundPath)) {
+    $backgroundVersion .= '|' . QrTemplate::LABEL_STYLE_VERSION . '|' . json_encode(QrTemplate::botLabels());
+}
+$etag = '"qr-' . md5(($_SERVER['QUERY_STRING'] ?? '') . '|' . $backgroundVersion) . '"';
+header('Cache-Control: public, max-age=300, must-revalidate');
+header('ETag: ' . $etag);
+if (($_SERVER['HTTP_IF_NONE_MATCH'] ?? '') === $etag) {
+    http_response_code(304);
+    exit;
+}
 
 $autoloadCandidates = [
     __DIR__ . '/../vendor/autoload.php',
@@ -63,9 +62,7 @@ foreach ($autoloadCandidates as $auto) {
     }
 }
 
-require_once __DIR__ . '/../src/bootstrap.php';
-
-return \Faoxima\Api\Endpoints\Qr::handle(
+return Qr::handle(
     bBoost: $bBoost ?? null,
     c: $c,
     cur: $cur,
@@ -80,5 +77,6 @@ return \Faoxima\Api\Endpoints\Qr::handle(
     tintB: $tintB ?? null,
     tintG: $tintG ?? null,
     tintR: $tintR ?? null,
-    url: $url
+    url: $url,
+    backgroundPath: $backgroundPath
 );

@@ -22,6 +22,7 @@ final class LayoutRuntime
         '_rxStyleRef',
         '_rx_all_kbs',
         'abangateway',
+        'residesh',
         'adminChannelMenu',
         'adminPanelsMenu',
         'adminUsersMenu',
@@ -46,7 +47,6 @@ final class LayoutRuntime
         'from_id',
         'getNameCustomKb',
         'item',
-        'json_list_helpkey',
         'json_list_helpـcategory',
         'json_list_marzban_panel',
         'json_list_product_list_admin',
@@ -110,6 +110,7 @@ final class LayoutRuntime
         $_rxStyleRef = &$__fxScope['_rxStyleRef'];
         $_rx_all_kbs = &$__fxScope['_rx_all_kbs'];
         $abangateway = &$__fxScope['abangateway'];
+        $residesh = &$__fxScope['residesh'];
         $adminChannelMenu = &$__fxScope['adminChannelMenu'];
         $adminPanelsMenu = &$__fxScope['adminPanelsMenu'];
         $adminUsersMenu = &$__fxScope['adminUsersMenu'];
@@ -217,6 +218,7 @@ final class LayoutRuntime
             'cubepay' => '',
             'blupal' => '',
             'abangateway' => '',
+            'residesh' => '',
             'atlaspay' => '',
             'zarinpal' => '',
             'text_fq' => '',
@@ -263,18 +265,13 @@ final class LayoutRuntime
             );
         }
         $admin_idss = \Faoxima\Core\Database\Db::select("admin", "*", "id_admin", $from_id,"count");
-        $keyboard = \Faoxima\Telegram\Keyboard\MainMenu::build(
+        $keyboard = \Faoxima\Telegram\Keyboard\MainMenu::configured(
             $setting,
             $datatextbot,
             $textbotlang,
             $users,
-            $admin_idss,
+            (bool) $admin_idss,
             (string) ($domainhosts ?? ($GLOBALS['domainhosts'] ?? '')),
-            method_exists(\Faoxima\Telegram\Presentation\Sections::class, 'rx_richSectionActive') ? [\Faoxima\Telegram\Presentation\Sections::class, 'rx_richSectionActive'] : null,
-            method_exists(\Faoxima\Admin\Keyboard\ProviderMenuRenderingHelpers::class, 'rx_finalizeInlineAdminKb') ? [\Faoxima\Admin\Keyboard\ProviderMenuRenderingHelpers::class, 'rx_finalizeInlineAdminKb'] : null,
-            function_exists('rx_sanitizeKeyboardButtons') ? 'rx_sanitizeKeyboardButtons' : null,
-            method_exists(\Faoxima\Telegram\Presentation\Sections::class, 'rx_ui_mark_keyboard') ? [\Faoxima\Telegram\Presentation\Sections::class, 'rx_ui_mark_keyboard'] : null,
-            function_exists('rx_log_event') ? 'rx_log_event' : null,
         );
 
         global $_rx_acc_styles, $_rx_tx_styles, $_rx_pay_styles, $_rx_payrcpt_styles, $_rx_adm_styles, $_rx_set_styles, $_rx_shp_styles, $_rx_nav_styles, $_rx_rol_styles, $_rx_gw_styles, $_rx_svc_styles, $_rx_feat_styles, $_rx_chan_styles, $_rx_helpa_styles, $_rx_cat_styles, $_rx_prod_styles, $_rx_pedit_styles;
@@ -326,6 +323,8 @@ final class LayoutRuntime
         }
         unset($_rxStyleRef);
 
+        $rxAccBackExplicit = in_array($_rx_acc_styles['backuser'] ?? null, ['none', 'primary', 'success', 'danger'], true);
+
         if (function_exists('rx_getKeyboardDefaultStyles') && (!function_exists('rx_kb_use_defaults') || rx_kb_use_defaults())) {
             $_rx_acc_styles   = $_rx_acc_styles   + rx_getKeyboardDefaultStyles('account');
             $_rx_tx_styles    = $_rx_tx_styles    + rx_getKeyboardDefaultStyles('tx_stats');
@@ -333,6 +332,9 @@ final class LayoutRuntime
             $_rx_nav_styles   = $_rx_nav_styles   + rx_getKeyboardDefaultStyles('user_nav');
         }
         $_rx_adm_styles = $_rx_set_styles = $_rx_shp_styles = $_rx_rol_styles = $_rx_gw_styles = $_rx_feat_styles = $_rx_chan_styles = $_rx_helpa_styles = $_rx_cat_styles = $_rx_prod_styles = $_rx_pedit_styles = ['__rxplain__' => 1];
+        if ($rxAccBackExplicit) {
+            $_rx_acc_styles['__rxexp__'] = ['backuser' => true];
+        }
         $_rx_svc_styles['__rxkeep__'] = $_rx_acc_styles['__rxkeep__'] = $_rx_pay_styles['__rxkeep__'] = $_rx_payrcpt_styles['__rxkeep__'] = $_rx_nav_styles['__rxkeep__'] = $_rx_tx_styles['__rxkeep__'] = 1;
         $GLOBALS['_rx_acc_styles'] = $_rx_acc_styles;
         $GLOBALS['_rx_tx_styles'] = $_rx_tx_styles;
@@ -363,6 +365,7 @@ final class LayoutRuntime
             NowPaymentsManage: $NowPaymentsManage,
             _rx_gw_styles: $_rx_gw_styles ?? null,
             abangateway: $abangateway,
+            residesh: $residesh,
             atlaspay: $atlaspay,
             blupal: $blupal,
             cubepay: $cubepay,
@@ -409,7 +412,6 @@ final class LayoutRuntime
         $confrimrolls = &$__fxScope['confrimrolls'];
         $from_id = &$__fxScope['from_id'];
         $getNameCustomKb = &$__fxScope['getNameCustomKb'];
-        $json_list_helpkey = &$__fxScope['json_list_helpkey'];
         $json_list_helpـcategory = &$__fxScope['json_list_helpـcategory'];
         $json_list_marzban_panel = &$__fxScope['json_list_marzban_panel'];
         $json_list_product_list_admin = &$__fxScope['json_list_product_list_admin'];
@@ -457,7 +459,6 @@ final class LayoutRuntime
         $getNameCustomKb = \Faoxima\Telegram\Keyboard\NavigationLayouts::customUsername($textbotlang['Admin']['backadmin'], $textbotlang['Admin']['backmenu']);
         \Faoxima\Admin\Keyboard\ProviderChannelAndCardLists::handle(
             button: $button,
-            json_list_helpkey: $json_list_helpkey,
             json_list_marzban_panel: $json_list_marzban_panel,
             list_card_remove: $list_card_remove,
             list_marzban_panel_edit_product: $list_marzban_panel_edit_product,

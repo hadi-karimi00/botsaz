@@ -16,11 +16,11 @@ class InvalidPaymentState(Exception):
 
 
 async def create_manual_topup(session: AsyncSession, user_id: int, amount: Decimal) -> Payment:
-    lo = Decimal(await get_setting(session, "topup_min_usd", "1"))
-    hi = Decimal(await get_setting(session, "topup_max_usd", "500"))
-    if not amount.is_finite() or not 0 < lo <= amount <= hi or amount != amount.quantize(Decimal("0.00000001")):
+    lo = Decimal(await get_setting(session, "topup_min_toman", "10000"))
+    hi = Decimal(await get_setting(session, "topup_max_toman", "50000000"))
+    if not amount.is_finite() or not 0 < lo <= amount <= hi or amount != amount.quantize(Decimal("1")):
         raise ValueError(f"invalid amount ({lo}–{hi})")
-    payment = Payment(user_id=user_id, gateway="manual", amount_usd=amount, status="pending", raw_payload={})
+    payment = Payment(user_id=user_id, gateway="manual", amount_toman=amount, status="pending", raw_payload={})
     session.add(payment)
     await session.flush()
     session.add(AuditLog(actor_id=user_id, action="payment.created", target=str(payment.id),
@@ -49,11 +49,11 @@ async def approve_manual(session: AsyncSession, payment_id: int, actor_id: int) 
         return payment  # idempotent re-approve
     if payment.status != "awaiting_approval":
         raise InvalidPaymentState(f"payment {payment_id} is {payment.status}")
-    await wallet.credit(session, payment.user_id, Decimal(payment.amount_usd), "topup",
+    await wallet.credit(session, payment.user_id, Decimal(payment.amount_toman), "topup",
                         f"topup:{payment.id}", ref=str(payment.id), meta={"gateway": "manual"})
     payment.status = "confirmed"
     session.add(AuditLog(actor_id=actor_id, action="payment.approved", target=str(payment.id),
-                         meta={"user_id": payment.user_id, "amount": str(payment.amount_usd)}))
+                         meta={"user_id": payment.user_id, "amount": str(payment.amount_toman)}))
     await session.flush()
     return payment
 

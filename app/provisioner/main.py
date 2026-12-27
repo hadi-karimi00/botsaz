@@ -116,6 +116,8 @@ def readiness() -> dict:
     else:
         try:
             client.images.get(settings.product_image)
+            if settings.instance_mode == "webhook":
+                client.images.get(settings.mirza_image)
         except Exception:
             errors.append("image")
         try:
@@ -134,7 +136,7 @@ def readiness() -> dict:
 
 @app.post("/jobs/provision", status_code=202, dependencies=[Depends(require_key)])
 def provision(req: ProvisionRequest, background: BackgroundTasks) -> dict:
-    if req.image != settings.product_image or req.delivery_mode not in ("polling", "webhook", "tunnel"):
+    if req.image not in (settings.product_image, settings.mirza_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
         raise HTTPException(400, "invalid product configuration")
     if req.delivery_mode != "polling" and req.domain != settings.panel_domain:
         raise HTTPException(400, "domain required")

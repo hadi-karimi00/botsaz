@@ -2,6 +2,8 @@
 
 namespace Faoxima\Services\Fulfillment;
 
+use Faoxima\Orders\Checkout\Checkout;
+use Faoxima\Orders\Discounts\SellDiscounts;
 use PDO;
 use Throwable;
 use RuntimeException;
@@ -46,15 +48,8 @@ final class Purchase
                         $existingInvoice = (string) $recorded;
                         throw new RuntimeException('invoice_already_claimed');
                     }
-                    $pending = $pdo->prepare("SELECT prior.id_invoice FROM service_other operation
-                        JOIN invoice prior ON prior.id_invoice = operation.value AND prior.id_user = operation.id_user
-                        WHERE operation.id_user = ? AND operation.type = 'wallet_purchase'
-                        AND prior.Service_location = ? AND prior.name_product = ?
-                        AND prior.Status IN ('processing', 'manual_review') LIMIT 1 FOR UPDATE");
-                    $pending->execute([$user['id'], $panel, $row['name_product']]);
-                    $recorded = $pending->fetchColumn();
-                    if ($recorded !== false) {
-                        $existingInvoice = (string) $recorded;
+                    $existingInvoice = self::blockingWalletInvoice($pdo, (string) $user['id'], $panel, $row['name_product'], true);
+                    if ($existingInvoice !== null) {
                         throw new RuntimeException('invoice_already_claimed');
                     }
                     $operation = $pdo->prepare("INSERT INTO service_other (id_user, username, value, type, time, price, status, output)
@@ -91,14 +86,15 @@ final class Purchase
         return $invoice === false ? null : (string) $invoice;
     }
 
-    public static function outstandingWalletInvoice(PDO $pdo, string $user, string $panel, array $product, string $discount): ?string
+    public static function blockingWalletInvoice(PDO $pdo, string $user, string $panel, string $productName, bool $lock = false): ?string
     {
-        $find = $pdo->prepare("SELECT i.id_invoice FROM invoice i JOIN service_other o ON o.value = i.id_invoice AND o.id_user = i.id_user
-            WHERE i.id_user = ? AND i.Service_location = ? AND i.name_product = ? AND i.price_product = ?
-              AND i.Volume = ? AND i.Service_time = ? AND COALESCE(i.discount_code, '') = ?
-              AND i.Status IN ('processing', 'manual_review') AND o.type = 'wallet_purchase' ORDER BY o.id LIMIT 1");
-        $find->execute([$user, $panel, $product['name_product'], $product['price_product'], $product['Volume_constraint'],
-            $product['Service_time'], $discount]);
+        $sql = "SELECT prior.id_invoice FROM service_other operation
+            JOIN invoice prior ON prior.id_invoice = operation.value AND prior.id_user = operation.id_user
+            WHERE operation.id_user = ? AND operation.type = 'wallet_purchase'
+              AND prior.Service_location = ? AND prior.name_product = ?
+              AND prior.Status IN ('processing', 'manual_review') ORDER BY operation.id LIMIT 1";
+        $find = $pdo->prepare($sql . ($lock ? ' FOR UPDATE' : ''));
+        $find->execute([$user, $panel, $productName]);
         $invoice = $find->fetchColumn();
         return $invoice === false ? null : (string) $invoice;
     }
@@ -186,10 +182,10 @@ final class Purchase
         }
     }
 
-    public static function refundWalletInvoice(PDO $pdo, string $userId, string $invoice, float $amount, string $discount, string $note): string
+    public static function refundWalletInvoice(PDO $pdo, string $userId, string $invoice, float $amount, string $discount, string $note, bool $notify = false): string
     {
         try {
-            return \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($userId, $invoice, $amount, $discount, $note) {
+            return \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($userId, $invoice, $amount, $discount, $note, $notify) {
                 $find = $pdo->prepare("SELECT Status FROM invoice WHERE id_invoice = ? AND id_user = ? FOR UPDATE");
                 $find->execute([$invoice, $userId]);
                 $status = $find->fetchColumn();
@@ -219,6 +215,9 @@ final class Purchase
                     || !$record->execute([$invoice, $userId]) || $record->rowCount() !== 1) {
                     throw new RuntimeException('wallet_purchase_refund_not_saved');
                 }
+                if ($notify) {
+                    WalletPurchaseEffects::seed($pdo, $userId, $invoice, ['refund' => []]);
+                }
                 return $refund;
             });
         } catch (Throwable $error) {
@@ -241,30 +240,27 @@ final class Purchase
             }
         }
         return self::refundWalletInvoice($pdo, $user, $invoice, (float) $row['price'], (string) $output['discount'],
-            'بازگشت وجه خرید ناتمام') !== 'failed';
+            'بازگشت وجه خرید ناتمام', true) !== 'failed';
     }
 
-    public static function provisionWalletPurchase($provider, array $panel, array $product, string $username, array $payload, bool $adoptVerifiedResult = true): array
+    public static function provisionWalletPurchase($provider, array $panel, array $product, string $username, array $payload, bool $adoptVerifiedResult = true, bool $allowRename = true): array
     {
         try {
-            $remote = $provider->createUser($panel['name_panel'], $product['code_product'], $username, $payload, true);
+            $remote = $provider->createUser($panel['name_panel'], $product['code_product'], $username, $payload, $allowRename);
+            $uncertain = is_array($remote) && ($remote['code'] ?? '') === 'uncertain';
         } catch (Throwable $error) {
-            return ['remote' => ['msg' => $error->getMessage()], 'uncertain' => true];
+            $remote = ['msg' => $error->getMessage()];
+            $uncertain = true;
         }
-        if (is_array($remote) && ($remote['code'] ?? '') === 'uncertain') {
-            return ['remote' => $remote, 'uncertain' => true];
-        }
-        if (!$adoptVerifiedResult) {
-            return ['remote' => $remote, 'uncertain' => false];
-        }
-        if (!empty($remote['username']) || ($panel['type'] ?? '') === 'Manualsale' || !Delivery::panelReconcilable($panel)) {
-            return ['remote' => $remote, 'uncertain' => false];
+        if (!$adoptVerifiedResult || (!$uncertain && !empty($remote['username']))
+            || ($panel['type'] ?? '') === 'Manualsale' || !Delivery::panelReconcilable($panel)) {
+            return ['remote' => $remote, 'uncertain' => $uncertain];
         }
         $snapshot = ProviderState::panelSnapshot($provider, (string) $panel['name_panel'], $username, (string) ($panel['type'] ?? ''));
         if (!empty($snapshot['ok']) && !empty($snapshot['exists']) && is_array($snapshot['raw'] ?? null)) {
             return ['remote' => Adjustments::adoptCreated($snapshot['raw']), 'uncertain' => false, 'read_back' => $snapshot];
         }
-        return ['remote' => $remote, 'uncertain' => empty($snapshot['ok'])];
+        return ['remote' => $remote, 'uncertain' => $uncertain || empty($snapshot['ok']), 'read_back' => $snapshot];
     }
 
     public static function provisionFunded(PDO $pdo, string $userId, string $invoice, $provider, array $panel,
@@ -283,39 +279,49 @@ final class Purchase
         }
         $canRead = Delivery::panelReconcilable($panel);
         $alreadyExists = false;
+        $singleUsername = false;
+        $panelType = (string) ($panel['type'] ?? '');
+        $dispatchedAt = 0;
         if ($canRead) {
             $before = ProviderState::panelSnapshot($provider, (string) $panel['name_panel'], $username, (string) $panel['type']);
             if (empty($before['ok'])) {
-                return ['remote' => ['msg' => 'wallet_purchase_provider_identity_unavailable'], 'uncertain' => true];
+                self::permitWalletRefund($pdo, $userId, $invoice, 'applying');
+                return ['remote' => ['msg' => 'wallet_purchase_provider_identity_unavailable', 'no_mutation' => true], 'uncertain' => false];
             }
             $alreadyExists = !empty($before['exists']);
             if (!$alreadyExists && isset($payload['data_limit'], $payload['expire'])) {
+                $singleUsername = ($before['verified_missing'] ?? false) === true;
+                $dispatchedAt = time();
                 $plan = json_encode([
                     'username' => $username, 'data_limit' => (int) $payload['data_limit'], 'expire' => (int) $payload['expire'],
-                    'dispatched_at' => time(),
+                    'dispatched_at' => $dispatchedAt,
+                    'single_username' => $singleUsername,
+                    'panel_binding' => $singleUsername ? self::walletPanelBinding($panel) : null,
                 ], JSON_THROW_ON_ERROR);
                 $save = $pdo->prepare("UPDATE service_other SET output = JSON_MERGE_PATCH(
                     CASE WHEN JSON_VALID(output) THEN output ELSE '{}' END, ?) WHERE id_user = ? AND type = 'wallet_purchase' AND value = ? AND status = 'applying'");
                 if (!$save->execute([$plan, $userId, $invoice]) || $save->rowCount() !== 1) {
-                    return ['remote' => [], 'uncertain' => true];
+                    return self::uncertainWalletResult($pdo, $userId, $invoice, [], self::walletVerification(null, [], $username, $panelType));
                 }
             }
         }
-        $execution = self::provisionWalletPurchase($provider, $panel, $product, $username, $payload, $canRead && !$alreadyExists);
+        $execution = self::provisionWalletPurchase($provider, $panel, $product, $username, $payload, $canRead && !$alreadyExists, !$singleUsername);
         $remote = $execution['remote'];
+        $verification = self::walletVerification($execution['read_back'] ?? null, ['dispatched_at' => $dispatchedAt] + $payload, $username, $panelType);
+        if (!$canRead) {
+            $verification['state'] = 'unsupported';
+        } elseif ($alreadyExists) {
+            $verification['state'] = 'preexisting';
+        }
         if (!empty($remote['username'])) {
-            if ($alreadyExists && $remote['username'] === $username) {
-                return ['remote' => [], 'uncertain' => true];
-            }
-            if (isset($execution['read_back'])
-                && (($execution['read_back']['username'] ?? null) !== $username || !ProviderState::stateMatches($execution['read_back'], $payload))) {
-                return ['remote' => [], 'uncertain' => true];
+            if (($alreadyExists && $remote['username'] === $username) || $verification['state'] === 'mismatch') {
+                return self::uncertainWalletResult($pdo, $userId, $invoice, [], $verification);
             }
             $proof = $pdo->prepare("UPDATE service_other SET output = ? WHERE id_user = ? AND value = ?
                 AND type = 'wallet_purchase' AND status = 'applying'");
             if (!$proof->execute([json_encode(['confirmed_username' => (string) $remote['username'], 'confirmed_at' => time()], JSON_THROW_ON_ERROR),
                 $userId, $invoice]) || $proof->rowCount() !== 1) {
-                return ['remote' => [], 'uncertain' => true];
+                return self::uncertainWalletResult($pdo, $userId, $invoice, [], $verification);
             }
             return $execution;
         }
@@ -323,8 +329,36 @@ final class Purchase
             || (($panel['type'] ?? '') === 'Manualsale' && ($remote['msg'] ?? '') === 'Manualsale stock not found'));
         if ($known) {
             self::permitWalletRefund($pdo, $userId, $invoice, 'applying');
+            return ['remote' => $remote, 'uncertain' => false];
         }
-        return ['remote' => $remote, 'uncertain' => !$known];
+        return self::uncertainWalletResult($pdo, $userId, $invoice, $remote, $verification);
+    }
+
+    private static function uncertainWalletResult(PDO $pdo, string $userId, string $invoice, $remote, array $verification): array
+    {
+        self::recordWalletVerification($pdo, $userId, $invoice, $verification, time());
+        return ['remote' => $remote, 'uncertain' => true];
+    }
+
+    private static function recordWalletVerification(PDO $pdo, string $userId, string $invoice, array $verification, ?int $uncertainAt = null): void
+    {
+        $patch = ['verification' => $verification];
+        if ($uncertainAt !== null) {
+            $patch['uncertain_at'] = $uncertainAt;
+        }
+        try {
+            $pdo->prepare("UPDATE service_other SET output = JSON_MERGE_PATCH(
+                CASE WHEN JSON_VALID(output) THEN output ELSE '{}' END, ?) WHERE id_user = ? AND type = 'wallet_purchase' AND value = ? AND status = 'applying'")
+                ->execute([json_encode($patch, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $userId, $invoice]);
+        } catch (Throwable $error) {
+            error_log('Wallet purchase verification ' . $invoice . ': ' . $error->getMessage());
+        }
+    }
+
+    public static function walletPendingTemplate(string $operationStatus, $price): string
+    {
+        return $operationStatus === 'applying' && (float) $price > 0
+            ? 'service_wallet_purchase_uncertain' : 'service_wallet_purchase_pending';
     }
 
     public static function recoverWalletInvoice(PDO $pdo, string $userId, string $invoice, $provider, array $panel): bool
@@ -332,7 +366,7 @@ final class Purchase
         if ($pdo->inTransaction()) {
             return false;
         }
-        $find = $pdo->prepare("SELECT funded.username, funded.Status, operation.output FROM invoice funded
+        $find = $pdo->prepare("SELECT funded.username, funded.Status, operation.output, operation.price FROM invoice funded
             JOIN service_other operation ON operation.value = funded.id_invoice AND operation.id_user = funded.id_user
             WHERE funded.id_user = ? AND funded.id_invoice = ? AND funded.Service_location = ?
             AND funded.Status IN ('processing', 'manual_review') AND operation.type = 'wallet_purchase' AND operation.status = 'applying' LIMIT 1");
@@ -358,11 +392,161 @@ final class Purchase
             return false;
         }
         $snapshot = ProviderState::panelSnapshot($provider, (string) $panel['name_panel'], $row['username'], (string) $panel['type']);
-        if (empty($snapshot['ok']) || empty($snapshot['exists']) || ($snapshot['username'] ?? null) !== $row['username']
-            || !ProviderState::stateMatches($snapshot, $plan)) {
+        $verification = self::walletVerification($snapshot, $plan, $row['username'], (string) $panel['type']);
+        if ($verification['state'] !== 'matched') {
+            if (($plan['single_username'] ?? false) === true && ($plan['panel_binding'] ?? null) === self::walletPanelBinding($panel)
+                && self::reconcileMissingWalletService($pdo, $userId, $invoice, $row, $plan, $snapshot)) {
+                return true;
+            }
+            self::recordWalletVerification($pdo, $userId, $invoice, $verification);
             return false;
         }
         return self::activateRecoveredWalletInvoice($pdo, $userId, $invoice, $panel['name_panel'], $row['username'], $row['username']);
+    }
+
+    public static function walletReviewOrder(PDO $pdo, string $invoice, bool $lock = false): ?array
+    {
+        $sql = "SELECT i.id_user, i.username, i.Service_location, i.Status AS invoice_status,
+                o.status AS operation_status, o.price, o.output, o.time
+            FROM invoice i JOIN service_other o ON o.value = i.id_invoice AND o.id_user = i.id_user
+            WHERE i.id_invoice = ? AND o.type = 'wallet_purchase' LIMIT 1";
+        $find = $pdo->prepare($sql . ($lock ? ' FOR UPDATE' : ''));
+        $find->execute([$invoice]);
+        $order = $find->fetch(PDO::FETCH_ASSOC);
+        return is_array($order) ? $order : null;
+    }
+
+    public static function refundReviewedWalletInvoice(PDO $pdo, string $invoice, string $administrator): string
+    {
+        $order = \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($invoice, $administrator): ?array {
+            $order = self::walletReviewOrder($pdo, $invoice, true);
+            $plan = $order ? json_decode((string) $order['output'], true) : null;
+            if (!$order || !is_array($plan) || !array_key_exists('discount', $plan)
+                || !empty($plan['confirmed_username']) || !in_array($order['invoice_status'], ['manual_review', 'processing'], true)
+                || !in_array($order['operation_status'], ['applying', 'refundable'], true)) {
+                return null;
+            }
+            if ($order['operation_status'] === 'applying') {
+                $started = max((int) ($plan['dispatched_at'] ?? 0), (int) strtotime((string) $order['time']));
+                if ($started <= 0 || $started > time() - 300) {
+                    return null;
+                }
+                $plan['refund_reviewed_by'] = $administrator;
+                $plan['refund_reviewed_at'] = time();
+                $claim = $pdo->prepare("UPDATE service_other SET status = 'refundable', output = ?
+                    WHERE id_user = ? AND value = ? AND type = 'wallet_purchase' AND status = 'applying'");
+                if (!$claim->execute([json_encode($plan, JSON_THROW_ON_ERROR), $order['id_user'], $invoice])
+                    || $claim->rowCount() !== 1) {
+                    return null;
+                }
+            }
+            return ['user' => (string) $order['id_user'], 'amount' => (float) $order['price'], 'discount' => (string) $plan['discount']];
+        });
+        if ($order === null) {
+            return 'unavailable';
+        }
+        return self::refundWalletInvoice($pdo, $order['user'], $invoice, $order['amount'], $order['discount'],
+            'بازگشت وجه خرید پس از تأیید مدیر', true);
+    }
+
+    private static function walletVerification(?array $snapshot, array $plan, string $username, string $panelType): array
+    {
+        $differences = [];
+        if ($snapshot === null) {
+            $state = 'unchecked';
+        } elseif (empty($snapshot['ok'])) {
+            $state = 'unreadable';
+        } elseif (empty($snapshot['exists'])) {
+            $state = 'missing';
+        } else {
+            $differences = self::walletSnapshotDifferences($snapshot, $plan, $username, $panelType);
+            $state = $differences === [] ? 'matched' : 'mismatch';
+        }
+        return ['state' => $state, 'checked_at' => $snapshot === null ? 0 : time(), 'differences' => $differences];
+    }
+
+    private static function walletSnapshotDifferences(array $snapshot, array $plan, string $username, string $panelType): array
+    {
+        $differences = [];
+        $expectedName = $panelType === 'guard'
+            ? \Faoxima\Services\Panels\Drivers\Guard::guardNormalizeUsername($username) : $username;
+        if (($snapshot['username'] ?? null) !== $expectedName) {
+            $differences[] = ['field' => 'username', 'expected' => $expectedName, 'actual' => (string) ($snapshot['username'] ?? '')];
+        }
+        if (!empty($snapshot['pending']) && (int) ($snapshot['pending_duration'] ?? 0) > 0
+            && (int) ($plan['expire'] ?? 0) > 0 && (int) ($plan['dispatched_at'] ?? 0) > 0) {
+            $snapshot['expire'] = (int) $plan['dispatched_at'] + (int) $snapshot['pending_duration'];
+        }
+        if ($panelType === 'jovadpanel' && !empty($plan['expire']) && !empty($snapshot['expire'])) {
+            // JovadPanel accepts lifetime in whole hours and rounds it up at creation.
+            if (abs((int) $snapshot['expire'] - (int) $plan['expire']) <= 3600 + RX_PF_EXPIRE_TOLERANCE) {
+                unset($plan['expire']);
+            }
+        }
+        foreach (['data_limit', 'expire'] as $field) {
+            if (array_key_exists($field, $plan) && !ProviderState::stateMatches($snapshot, [$field => $plan[$field]])) {
+                $differences[] = ['field' => $field, 'expected' => (int) $plan[$field], 'actual' => (int) ($snapshot[$field] ?? 0)];
+            }
+        }
+        return $differences;
+    }
+
+    private static function walletPanelBinding(array $panel): string
+    {
+        $identity = [
+            rtrim((string) ($panel['url_panel'] ?? ''), '/'), $panel['username_panel'] ?? '',
+            $panel['pasarguard_auth_mode'] ?? '', $panel['api_key'] ?? '',
+        ];
+        if (($panel['type'] ?? '') !== 'pasarguard') {
+            $identity[] = $panel['type'] ?? '';
+            $identity[] = $panel['code_panel'] ?? '';
+            $identity[] = $panel['version_panel'] ?? '';
+            $identity[] = $panel['guard_version'] ?? '';
+            $identity[] = $panel['password_panel'] ?? '';
+        }
+        return hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+    }
+
+    private static function reconcileMissingWalletService(PDO $pdo, string $userId, string $invoice, array $row, array $plan, array $snapshot): bool
+    {
+        $now = time();
+        $dispatched = (int) ($plan['dispatched_at'] ?? 0);
+        if ($dispatched <= 0 || $now - $dispatched < 600 || !array_key_exists('discount', $plan)) {
+            return false;
+        }
+        $observedAt = (int) ($plan['missing_observed_at'] ?? 0);
+        $verifiedMissing = ($snapshot['verified_missing'] ?? false) === true;
+        $status = 'applying';
+        if (!empty($snapshot['ok']) && !empty($snapshot['exists'])) {
+            // A user with different limits may still be the service created by this purchase.
+            $plan['single_username'] = false;
+            unset($plan['missing_observed_at']);
+        } elseif (!$verifiedMissing && $observedAt > 0) {
+            unset($plan['missing_observed_at']);
+        } elseif ($verifiedMissing && $observedAt === 0) {
+            $plan['missing_observed_at'] = $now;
+        } elseif ($verifiedMissing && $now - $observedAt >= 300) {
+            $status = 'refundable';
+        } else {
+            return false;
+        }
+
+        $claimed = \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($userId, $invoice, $row, $plan, $status): bool {
+            $find = $pdo->prepare("SELECT Status FROM invoice WHERE id_user = ? AND id_invoice = ? FOR UPDATE");
+            $find->execute([$userId, $invoice]);
+            if (!in_array($find->fetchColumn(), ['processing', 'manual_review'], true)) {
+                return false;
+            }
+            $update = $pdo->prepare("UPDATE service_other SET status = ?, output = ? WHERE id_user = ? AND value = ?
+                AND type = 'wallet_purchase' AND status = 'applying' AND output = ?");
+            return $update->execute([$status, json_encode($plan, JSON_THROW_ON_ERROR), $userId, $invoice, $row['output']])
+                && $update->rowCount() === 1;
+        });
+        if (!$claimed || $status !== 'refundable') {
+            return false;
+        }
+        return self::refundWalletInvoice($pdo, $userId, $invoice, (float) $row['price'], (string) $plan['discount'],
+            'بازگشت خودکار وجه پس از تأیید ساخته نشدن اشتراک', true) !== 'failed';
     }
 
     private static function activateRecoveredWalletInvoice(PDO $pdo, string $user, string $invoice, string $panel, string $oldName, string $name): bool
@@ -370,7 +554,10 @@ final class Purchase
         return \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($user, $invoice, $panel, $oldName, $name) {
             $complete = $pdo->prepare("UPDATE invoice SET Status = 'active', username = ?
                 WHERE id_invoice = ? AND id_user = ? AND username = ? AND Service_location = ?
-                  AND Status IN ('processing', 'manual_review')");
+                  AND Status IN ('processing', 'manual_review') AND EXISTS (
+                      SELECT 1 FROM service_other operation WHERE operation.value = invoice.id_invoice
+                      AND operation.id_user = invoice.id_user AND operation.type = 'wallet_purchase' AND operation.status = 'applying'
+                  )");
             if (!$complete->execute([$name, $invoice, $user, $oldName, $panel]) || $complete->rowCount() !== 1) {
                 return false;
             }
@@ -516,6 +703,32 @@ final class Purchase
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'already_refunded', false);
         }
 
+        $discountCode = $rxCk !== null ? Checkout::purchaseDiscountCode($pdo, $rxCk) : trim((string) ($get_invoice['discount_code'] ?? ''));
+        $legacyDiscountReference = '';
+        if ($rxCk === null && $discountCode !== '') {
+            $legacyDiscountReference = 'payment:' . $order_id;
+            $reserved = SellDiscounts::discountMarkUsedAtomic($pdo, $discountCode, $__invOwner, 'sell', $legacyDiscountReference, true);
+            if (empty($reserved['ok'])) {
+                $reason = 'purchase_discount_' . $reserved['reason'];
+                if ($rxPhase === 'reconcile') {
+                    return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, $reason);
+                }
+                if (in_array($reserved['reason'], ['db_error', 'db_unavailable'], true)) {
+                    return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, $reason, true);
+                }
+                $refund = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $__invOwner, $Payment_report['price'], 'بازگشت مبلغ پرداختی به دلیل عدم اعتبار یا اتمام ظرفیت کد تخفیف', (string) $get_invoice['id_invoice']);
+                if ($refund === 'failed') {
+                    return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, $reason, true);
+                }
+                if ($refund === 'refunded') {
+                    \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $__invOwner, $order_id);
+                    \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::REFUND, $__invOwner, $order_id);
+                    sendmessage($__invOwner, '❌ کد تخفیف دیگر قابل استفاده نیست. مبلغ پرداختی به کیف پول شما برگشت داده شد.', $keyboard, 'HTML');
+                }
+                return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, $reason, $refund);
+            }
+        }
+
         // [username normalize] اگر یوزرنیم فاکتور خالی/کوتاه‌تر از 3 کاراکتر بود، یکی معتبر بساز.
         // این از خطای پنل "Username must be at least 3 characters long" جلوگیری می‌کنه.
         if (!is_string($username_ac) || trim($username_ac) === '' || strlen(trim($username_ac)) < 3) {
@@ -559,7 +772,7 @@ final class Purchase
             if (!\Faoxima\Payments\Fulfillment\Settlement::prepare($pdo, $order_id, $rxToken, null, ['national_stock' => true, 'username' => (string) $username_ac])) {
                 return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'fulfillment_prepare_failed', true);
             }
-            if (is_array($info_product) && \Faoxima\Services\Fulfillment\InventoryProvisioning::nmStockCompleteBuyFromInventory($pdo, $Balance_id['id'], $Balance_id, $marzban_list_get, $info_product, $get_invoice['id_invoice'], $username_ac, false, 'paid_national_buy')) {
+            if (is_array($info_product) && \Faoxima\Services\Fulfillment\InventoryProvisioning::nmStockCompleteBuyFromInventory($pdo, $Balance_id['id'], $Balance_id, $marzban_list_get, $info_product, $get_invoice['id_invoice'], $username_ac, false, 'paid_national_buy', true)) {
                 $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete($pdo, $order_id, $rxToken, ['national_stock' => true, 'username' => (string) $username_ac]);
                 if ($rxCompletion !== 'completed') {
                     return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
@@ -568,7 +781,14 @@ final class Purchase
                 return \Faoxima\Payments\Fulfillment\Claims::result('completed', 'national_stock');
             }
             $__refundNs = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - موجودی انبار ملی تمام شده', (string)$get_invoice['id_invoice']);
+            if ($legacyDiscountReference !== '') {
+                SellDiscounts::releaseWalletDiscount($pdo, $discountCode, $Balance_id, $legacyDiscountReference);
+            }
+            if ($__refundNs === 'refunded' || $__refundNs === 'failed') {
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $Balance_id['id'], $order_id);
+            }
             if ($__refundNs === 'refunded') {
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::REFUND, $Balance_id['id'], $order_id);
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_stock_empty_refunded'), $keyboard, 'HTML');
             } elseif ($__refundNs === 'failed') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_stock_empty_refund_failed'), $keyboard, 'HTML');
@@ -586,6 +806,7 @@ final class Purchase
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'manage_panel_unavailable', true);
         }
         $rxReconcilable = \Faoxima\Services\Fulfillment\Delivery::panelReconcilable($marzban_list_get);
+        $rxConnectorPurchase = ($marzban_list_get['type'] ?? '') === 'connector';
         $rxAllowRename = true;
         $__isRetryCall = false;
         $dataoutput = null;
@@ -608,7 +829,8 @@ final class Purchase
         } else {
             $rxBeforeState = ['username' => (string) $username_ac, 'exists' => null];
             if ($rxReconcilable) {
-                $rxSnap = \Faoxima\Services\Fulfillment\ProviderState::panelSnapshot($ManagePanel, (string) $marzban_list_get['name_panel'], (string) $username_ac);
+                $rxSnap = \Faoxima\Services\Fulfillment\ProviderState::panelSnapshot($ManagePanel, (string) $marzban_list_get['name_panel'],
+                    (string) $username_ac, $rxConnectorPurchase ? 'connector' : '', $rxConnectorPurchase ? $marzban_list_get : null);
                 if (empty($rxSnap['ok'])) {
                     return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'buy_panel_read_failed', true);
                 }
@@ -621,7 +843,9 @@ final class Purchase
             try {
                 $__pr2 = \Faoxima\Core\Database\Db::select("Payment_report", "crypto_check_count", "id_order", $order_id, "select");
                 $__cnt = is_array($__pr2) ? (int)($__pr2['crypto_check_count'] ?? 0) : 0;
-                if ($__cnt >= 1) $__isRetryCall = true;
+                if ($__cnt >= 1 && !($rxConnectorPurchase && $rxBeforeState['exists'] === false)) {
+                    $__isRetryCall = true;
+                }
             } catch (Throwable $__e) { /* ignore */ }
         }
 
@@ -643,6 +867,9 @@ final class Purchase
 
         if (empty($dataoutput) || empty($dataoutput['username'])) {
             try {
+                if ($rxConnectorPurchase && !empty($get_invoice['id_invoice'])) {
+                    $datac['defer_connector_files'] = true;
+                }
                 $dataoutput = $ManagePanel->createUser($marzban_list_get['name_panel'], $info_product['code_product'], $username_ac, $datac, $rxAllowRename);
             } catch (Throwable $rxPanelError) {
                 return \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'buy_panel_exception: ' . $rxPanelError->getMessage());
@@ -656,6 +883,16 @@ final class Purchase
         if (($marzban_list_get['type'] ?? '') === 'jovadpanel' && ($dataoutput['code'] ?? '') === 'uncertain') {
             return \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'jovad_creation_result_unknown');
         }
+        if ($rxConnectorPurchase && ($dataoutput['code'] ?? '') === 'uncertain') {
+            $connectorCode = (string) ($dataoutput['connector_code'] ?? '');
+            if (function_exists('rx_log_event')) {
+                rx_log_event('PAYMENT_CONNECTOR_CREATE_UNCERTAIN', 'Connector did not confirm service creation', [
+                    'id_order' => $order_id,
+                    'connector_code' => preg_match('/^[a-z0-9_]{1,60}$/D', $connectorCode) ? $connectorCode : 'unknown',
+                ]);
+            }
+            return \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'connector_creation_result_unknown');
+        }
         if (empty($dataoutput['username']) && $rxReconcilable && is_array($rxBeforeState) && ($rxBeforeState['exists'] ?? null) === false) {
             $rxSnap = \Faoxima\Services\Fulfillment\ProviderState::panelSnapshot($ManagePanel, (string) $marzban_list_get['name_panel'], (string) $username_ac);
             if (empty($rxSnap['ok'])) {
@@ -668,6 +905,9 @@ final class Purchase
         if ($dataoutput['username'] == null) {
             $dataoutput['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($dataoutput['msg'] ?? null, $dataoutput['detail'] ?? null);
             $__refundCu = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در ساخت سرویس', (string)$get_invoice['id_invoice']);
+            if ($legacyDiscountReference !== '') {
+                SellDiscounts::releaseWalletDiscount($pdo, $discountCode, $Balance_id, $legacyDiscountReference);
+            }
             if ($__refundCu === 'duplicate') {
                 return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'create_failed', $__refundCu);
             }
@@ -675,8 +915,10 @@ final class Purchase
             $__uiErr = isset($textbotlang['users']['sell']['ErrorConfig']) && is_string($textbotlang['users']['sell']['ErrorConfig']) && trim($textbotlang['users']['sell']['ErrorConfig']) !== ''
                 ? $textbotlang['users']['sell']['ErrorConfig']
                 : "❌ متاسفانه ساخت سرویس با خطا مواجه شد. مبلغ پرداختی به کیف پول شما برگشت داده شد.";
+            \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $Balance_id['id'], $order_id);
             if ($__refundCu === 'refunded') {
                 sendmessage($Balance_id['id'], $__uiErr, $keyboard, 'HTML');
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::REFUND, $Balance_id['id'], $order_id);
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_failed_refunded', ['amount' => \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price'])]), $keyboard, 'HTML');
             } else {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_failed_refund_failed'), $keyboard, 'HTML');
@@ -742,6 +984,9 @@ final class Purchase
             }
         }
         $deliveryPanel = \Faoxima\Services\Delivery\ServiceDelivery::rxPurchaseDeliveryPanel($marzban_list_get, $dataoutput['subscription_url'] ?? '');
+        if (($dataoutput['connector_configs']['state'] ?? '') === 'deferred' && $rxConnectorPurchase) {
+            $deliveryPanel['connector_files_pending'] = true;
+        }
         $output_config_link = $deliveryPanel['sublink'] == "onsublink" ? \Faoxima\Services\Delivery\ServiceDelivery::rxResolveConnectionLink($deliveryPanel, $dataoutput['subscription_url'], $dataoutput['file_ext'] ?? null) : "";
         $rxAfterPayTpl = $marzban_list_get['type'] == "Manualsale" ? $datatextbot['textmanual'] : $datatextbot['textafterpay'];
         $rxAfterPayTpl = $marzban_list_get['type'] == "WGDashboard" ? $datatextbot['text_wgdashboard'] : $rxAfterPayTpl;
@@ -762,24 +1007,29 @@ final class Purchase
             $textcreatuser = str_replace('{password}', $dataoutput['subscription_url'], $textcreatuser);
             \Faoxima\Core\Database\Db::update("invoice", "user_info", $dataoutput['subscription_url'], "id_invoice", $get_invoice['id_invoice']);
         }
-        \Faoxima\Services\Delivery\ServiceDelivery::sendMessageService($deliveryPanel, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $Shoppinginfo, $textcreatuser, $get_invoice['id_invoice'], $get_invoice['id_user'], $image);
-        $partsdic = explode("_", $Balance_id['Processing_value_four']);
-        if ($partsdic[0] == "dis") {
-            $__discountUseLegacy = true;
-            if (is_callable([\Faoxima\Orders\Discounts\SellDiscounts::class, 'discountMarkUsedAtomic'])) {
-                $__discountMark = \Faoxima\Orders\Discounts\SellDiscounts::discountMarkUsedAtomic($pdo, $partsdic[1], $Balance_id['id'], 'sell');
-                $__discountUseLegacy = empty($__discountMark['ok']) && (string)($__discountMark['reason'] ?? '') === 'db_unavailable';
+        $deliveryResult = null;
+        \Faoxima\Services\Delivery\ServiceDelivery::sendMessageService($deliveryPanel, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $Shoppinginfo, $textcreatuser, $get_invoice['id_invoice'], $get_invoice['id_user'], $image, deliveryResult: $deliveryResult, successMedia: true);
+        if (!empty($deliveryResult['ok']) && ($Payment_report['source'] ?? '') !== 'miniapp') {
+            $recipient = (string) $get_invoice['id_user'];
+            try {
+                $menu = \Faoxima\Telegram\Keyboard\MainMenu::configured(
+                    $setting,
+                    $datatextbot,
+                    $textbotlang,
+                    $Balance_id,
+                    in_array($recipient, array_map('strval', (array) $admin_ids), true),
+                    (string) ($GLOBALS['domainhosts'] ?? '')
+                );
+                if (!empty($menu)) {
+                    sendmessage($recipient, $textbotlang['users']['selectoption'] ?? 'یک گزینه را انتخاب کنید', $menu, 'HTML');
+                }
+            } catch (Throwable $e) {
+                error_log('[purchase] Main menu could not be sent after service delivery: ' . get_class($e));
             }
-            if ($__discountUseLegacy) {
-                $SellDiscountlimit = \Faoxima\Core\Database\Db::select("DiscountSell", "*", "codeDiscount", $partsdic[1], "select");
-                $value = intval($SellDiscountlimit['usedDiscount']) + 1;
-                \Faoxima\Core\Database\Db::update("DiscountSell", "usedDiscount", $value, "codeDiscount", $partsdic[1]);
-                $stmt = $pdo->prepare("INSERT INTO Giftcodeconsumed (id_user,code) VALUES (:id_user,:code)");
-                $stmt->bindParam(':id_user', $Balance_id['id']);
-                $stmt->bindParam(':code', $partsdic[1]);
-                $stmt->execute();
-            }
-            $text_report = "⭕️ یک کاربر با نام کاربری @{$Balance_id['username']}  و آیدی عددی {$Balance_id['id']} از کد تخفیف {$partsdic[1]} استفاده کرد.";
+        }
+        if ($discountCode !== '') {
+            $safeDiscountCode = htmlspecialchars($discountCode, ENT_QUOTES, 'UTF-8');
+            $text_report = "⭕️ یک کاربر با نام کاربری @{$Balance_id['username']}  و آیدی عددی {$Balance_id['id']} از کد تخفیف {$safeDiscountCode} استفاده کرد.";
             if (strlen($setting['Channel_Report']) > 0) {
                 telegram('sendmessage', [
                     'chat_id' => $setting['Channel_Report'],
@@ -896,6 +1146,8 @@ $textonebuy
 ";
             ReceiptMessage::updateReceipt($receipt, $textconfrom);
         }
-        return \Faoxima\Payments\Fulfillment\Claims::result('completed');
+        return \Faoxima\Payments\Fulfillment\Claims::result('completed', '', [
+            'panel_responded' => ($marzban_list_get['type'] ?? '') !== 'Manualsale',
+        ]);
     }
 }

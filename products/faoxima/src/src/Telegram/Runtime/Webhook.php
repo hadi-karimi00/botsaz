@@ -133,7 +133,6 @@ final class Webhook
         $rxAsGateMutedUntil = &$GLOBALS['rxAsGateMutedUntil'];
         $rxCfgQrDelivery = &$GLOBALS['rxCfgQrDelivery'];
         $rxQrDelivery = &$GLOBALS['rxQrDelivery'];
-        $rxQvDelivery = &$GLOBALS['rxQvDelivery'];
         $rxSubQrDelivery = &$GLOBALS['rxSubQrDelivery'];
         $sendresidcart = &$GLOBALS['sendresidcart'];
         $setting = &$GLOBALS['setting'];
@@ -337,7 +336,6 @@ final class Webhook
             rwm: $rwm ?? null,
             rxCfgQrDelivery: $rxCfgQrDelivery ?? null,
             rxQrDelivery: $rxQrDelivery ?? null,
-            rxQvDelivery: $rxQvDelivery ?? null,
             rxSubQrDelivery: $rxSubQrDelivery ?? null,
             setting: $setting ?? null,
             status: $status ?? null,
@@ -476,7 +474,7 @@ final class Webhook
             callback_query_id: $callback_query_id ?? null,
             connect: $connect ?? null,
             dataget: $dataget,
-            datain: $datain ?? null,
+            datain: $datain,
             from_id: $from_id ?? null,
             message_id: $message_id ?? null,
             paymentreports: $paymentreports ?? null,

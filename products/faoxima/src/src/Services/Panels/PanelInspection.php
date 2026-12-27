@@ -43,7 +43,7 @@ trait PanelInspection
         if (($panel['national_net_status'] ?? '') === 'on_national_net') {
             return false;
         }
-        return in_array((string) ($panel['type'] ?? ''), ['marzban', 'pasarguard', 'x-ui_single', 'guard', 'remnawave', 'rebecca'], true);
+        return in_array((string) ($panel['type'] ?? ''), ['marzban', 'zagros', 'pasarguard', 'x-ui_single', 'guard', 'remnawave', 'rebecca'], true);
     }
 
 
@@ -90,6 +90,9 @@ trait PanelInspection
         }
         if ($Get_Data_Panel['type'] == "marzban") {
             $UsernameData = \Faoxima\Services\Panels\Drivers\Marzban::getuser($username, $Get_Data_Panel['name_panel']);
+            if ((int) ($UsernameData['status'] ?? 0) === 404 && empty($UsernameData['error'])) {
+                return self::missingUserResponse($UsernameData);
+            }
             if (!empty($UsernameData['error'])) {
                 $Output = array(
                     'status' => 'Unsuccessful',
@@ -163,9 +166,61 @@ trait PanelInspection
                     'on_hold_expire_duration' => $UsernameData['on_hold_expire_duration'] ?? null
                 );
             }
+        } elseif ($Get_Data_Panel['type'] == "zagros") {
+            $UsernameData = \Faoxima\Services\Panels\Drivers\Zagros::getuser($username, $Get_Data_Panel['name_panel']);
+            if ((int) ($UsernameData['status'] ?? 0) === 404 && empty($UsernameData['error'])) {
+                return self::missingUserResponse($UsernameData);
+            }
+            if (!empty($UsernameData['error'])) {
+                $Output = array(
+                    'status' => 'Unsuccessful',
+                    'msg' => $UsernameData['error']
+                );
+            } elseif (!empty($UsernameData['status']) && $UsernameData['status'] == 500) {
+                $Output = array(
+                    'status' => 'Unsuccessful',
+                    'msg' => $UsernameData['status']
+                );
+            } else {
+                $UsernameData = json_decode($UsernameData['body'], true);
+                if (!empty($UsernameData['detail'])) {
+                    return array(
+                        'status' => 'Unsuccessful',
+                        'msg' => $UsernameData['detail']
+                    );
+                }
+                if (!preg_match('/^(https?:\\/\\/)?([a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}(:\\d+)?((\\/[^\\s\\/]+)+)?$/', $UsernameData['subscription_url'])) {
+                    $UsernameData['subscription_url'] = $Get_Data_Panel['url_panel'] . "/" . ltrim($UsernameData['subscription_url'], "/");
+                }
+                $UsernameData['sub_updated_at'] = isset($UsernameData['sub_updated_at']) ? $UsernameData['sub_updated_at'] : null;
+                $UsernameData['sub_last_user_agent'] = isset($UsernameData['sub_last_user_agent']) ? $UsernameData['sub_last_user_agent'] : null;
+                if ($inoice != false) {
+                    $UsernameData['subscription_url'] = "https://$domainhosts/sub/" . $inoice['id_invoice'];
+                }
+                $Output = array(
+                    'status' => $UsernameData['status'],
+                    'username' => $UsernameData['username'],
+                    'data_limit' => $UsernameData['data_limit'],
+                    'expire' => $UsernameData['expire'],
+                    'online_at' => $UsernameData['online_at'],
+                    'used_traffic' => $UsernameData['used_traffic'],
+                    'links' => $UsernameData['links'],
+                    'subscription_url' => $UsernameData['subscription_url'],
+                    'sub_updated_at' => $UsernameData['sub_updated_at'],
+                    'sub_last_user_agent' => $UsernameData['sub_last_user_agent'],
+                    'uuid' => $UsernameData['proxies'],
+                    'data_limit_reset' => $UsernameData['data_limit_reset_strategy'],
+                    'group_ids' => $UsernameData['group_ids'] ?? null,
+                    'inbounds' => $UsernameData['inbounds'] ?? null,
+                    'on_hold_expire_duration' => $UsernameData['on_hold_expire_duration'] ?? null
+                );
+            }
         } elseif ($Get_Data_Panel['type'] == "pasarguard") {
             $pasarguardUserRaw = \Faoxima\Services\Panels\Drivers\PasarGuard::pasarguardGetUser($username, $Get_Data_Panel['name_panel']);
             $UsernameData = $pasarguardUserRaw;
+            if ((int) ($UsernameData['status'] ?? 0) === 404 && empty($UsernameData['error'])) {
+                return self::missingUserResponse($UsernameData);
+            }
             if (!empty($UsernameData['error'])) {
                 $Output = array(
                     'status' => 'Unsuccessful',
@@ -236,7 +291,8 @@ trait PanelInspection
             if ($subscription['status'] === false) {
                 return array(
                     'status' => 'Unsuccessful',
-                    'msg' => $subscription['msg']
+                    'msg' => $subscription['msg'],
+                    'verified_missing' => $subscription['verified_missing'] ?? null,
                 );
             }
             $subscriptionData = $subscription['data'];
@@ -255,61 +311,16 @@ trait PanelInspection
                     'msg' => 'User not found'
                 );
             }
-            $guardEnabled = array_key_exists('enabled', $subscriptionData)
-                ? filter_var($subscriptionData['enabled'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
-                : null;
-            $guardRawExpire = isset($subscriptionData['limit_expire']) ? intval($subscriptionData['limit_expire']) : 0;
-            $guardOnHold = $guardRawExpire < 0
-                || (!empty($subscriptionData['on_hold_timeout_days']) && empty($subscriptionData['on_hold_since']));
-            if (!empty($subscriptionData['expired']) || !empty($subscriptionData['expired_at'])) {
-                $statusGuard = "expired";
-            } elseif (!empty($subscriptionData['limited']) || !empty($subscriptionData['limited_at'])) {
-                $statusGuard = "limited";
-            } elseif ($guardEnabled === false) {
-                $statusGuard = "disabled";
-            } elseif ($guardOnHold) {
-                $statusGuard = "on_hold";
-            } elseif (isset($subscriptionData['status']) && is_string($subscriptionData['status']) && $subscriptionData['status'] !== '') {
-                $statusGuard = $subscriptionData['status'];
-            } else {
-                $statusGuard = "active";
-            }
-            $limitExpire = $guardRawExpire > 0 ? $guardRawExpire : 0;
+            $guardState = \Faoxima\Services\Panels\Drivers\Guard::guardSubscriptionState($subscriptionData);
+            $statusGuard = $guardState['status'];
+            $limitExpire = $guardState['expire'];
             $dataLimit = isset($subscriptionData['limit_usage']) ? intval($subscriptionData['limit_usage']) : 0;
             $subscriptionUrl = $subscriptionData['subscription_url'] ?? ($subscriptionData['subscription_link'] ?? ($subscriptionData['subscription'] ?? ''));
             $serviceIds = isset($subscriptionData['service_ids']) && is_array($subscriptionData['service_ids'])
                 ? $subscriptionData['service_ids']
                 : (isset($subscriptionData['services']) && is_array($subscriptionData['services']) ? $subscriptionData['services'] : array());
-            $usage = 0;
-            if (isset($subscriptionData['total_usage'])) {
-                $usage = intval($subscriptionData['total_usage']);
-            } elseif (isset($subscriptionData['usage'])) {
-                $usage = intval($subscriptionData['usage']);
-            } elseif (isset($subscriptionData['used_traffic'])) {
-                $usage = intval($subscriptionData['used_traffic']);
-            }
             $usageResponse = \Faoxima\Services\Panels\Drivers\Guard::guardGetSubscriptionUsages($Get_Data_Panel['name_panel'], $username);
-            if ($usageResponse && $usageResponse['status'] !== false && isset($usageResponse['data'])) {
-                $usageData = $usageResponse['data'];
-                if (isset($usageData['total_usage'])) {
-                    $usage = intval($usageData['total_usage']);
-                } elseif (isset($usageData['hourly_usage']) && is_array($usageData['hourly_usage'])) {
-                    $usage = 0;
-                    foreach ($usageData['hourly_usage'] as $hourlyPoint) {
-                        $usage += intval($hourlyPoint['usage'] ?? 0);
-                    }
-                } else {
-                    $usageList = array();
-                    if (isset($usageData['usages']) && is_array($usageData['usages'])) {
-                        $usageList = $usageData['usages'];
-                    } elseif (is_array($usageData) && isset($usageData[0])) {
-                        $usageList = $usageData;
-                    }
-                    foreach ($usageList as $usageItem) {
-                        $usage += intval($usageItem['total_usage'] ?? $usageItem['usage'] ?? (($usageItem['download'] ?? 0) + ($usageItem['upload'] ?? 0)));
-                    }
-                }
-            }
+            $guardUsage = \Faoxima\Services\Panels\Drivers\Guard::guardSubscriptionUsage($subscriptionData, $usageResponse);
             $onlineAt = $subscriptionData['online_at'] ?? ($subscriptionData['last_online_at'] ?? null);
             $isOnline = null;
             if (array_key_exists('is_online', $subscriptionData)) {
@@ -344,14 +355,21 @@ trait PanelInspection
                 'expire' => $limitExpire,
                 'online_at' => $onlineAt,
                 'is_online' => $isOnline,
-                'used_traffic' => $usage,
+                'used_traffic' => $guardUsage['used'],
                 'links' => $links,
                 'subscription_url' => $subscriptionUrl,
                 'sub_updated_at' => null,
                 'sub_last_user_agent' => null,
                 'uuid' => null,
                 'data_limit_reset' => null,
-                'service_ids' => $serviceIds
+                'service_ids' => $serviceIds,
+                'guard_state' => array(
+                    'status_confirmed' => $guardState['status_confirmed'],
+                    'enabled' => $guardState['enabled'],
+                    'on_hold' => $guardState['on_hold'],
+                    'usage_source' => $guardUsage['source'],
+                    'usage_empty' => $guardUsage['empty'],
+                )
             );
         } elseif ($Get_Data_Panel['type'] == "x-ui_single") {
             $user_data = \Faoxima\Services\Panels\Drivers\XuiSingle::get_clinets($username, $Get_Data_Panel['name_panel']);
@@ -725,6 +743,8 @@ trait PanelInspection
             );
         } elseif ($Get_Data_Panel['type'] == "jovadpanel") {
             $Output = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelDataUser($Get_Data_Panel, $username);
+        } elseif ($Get_Data_Panel['type'] == "connector") {
+            $Output = \Faoxima\Services\Panels\Drivers\Connector::dataUser($Get_Data_Panel, $username);
         } else {
             $Output = array(
                 'status' => 'Unsuccessful',
@@ -732,5 +752,16 @@ trait PanelInspection
             );
         }
         return $Output;
+    }
+
+    private static function missingUserResponse(array $response): array
+    {
+        $body = json_decode((string) ($response['body'] ?? ''), true);
+        $detail = $body['detail'] ?? null;
+        return [
+            'status' => 'Unsuccessful',
+            'msg' => is_string($detail) ? $detail : 'Unexpected 404 response from panel',
+            'verified_missing' => is_string($detail) && strcasecmp(trim($detail), 'User not found') === 0,
+        ];
     }
 }

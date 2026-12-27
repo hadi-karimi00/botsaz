@@ -8,7 +8,7 @@ elif locale -a 2>/dev/null | grep -qi '^C\.UTF-8$'; then
     export LC_ALL=C.UTF-8
 fi
 
-readonly FAOXIMA_VERSION="1.3.5"
+readonly FAOXIMA_VERSION="1.4.0"
 readonly FAOXIMA_REPO="Mmd-Amir/Faoxima"
 readonly FAOXIMA_GITHUB="https://github.com/${FAOXIMA_REPO}"
 readonly FAOXIMA_TELEGRAM="https://t.me/faoxima"
@@ -1282,7 +1282,7 @@ verify_tables_created() {
 
     local required_tables=(
         user setting admin channels marzban_panel product invoice Payment_report
-        textbot shopSetting support_message crypto_wallets processed_updates cron_runtime_state
+        textbot shopSetting support_message crypto_wallets processed_updates cron_runtime_state route_intent
     )
     local required_columns=(
         "user:nav_state"
@@ -1297,6 +1297,14 @@ verify_tables_created() {
         "product:ip_limit"
         "support_message:seen_by_admin"
         "crypto_wallets:verification_mode"
+        "route_intent:id_user"
+        "route_intent:kind"
+        "route_intent:ref"
+        "route_intent:payload"
+        "route_intent:stage"
+        "route_intent:extra"
+        "route_intent:created_at"
+        "route_intent:expires_at"
     )
 
     local failed=0 table item column exists charset_issues mysql_error
@@ -1334,6 +1342,20 @@ verify_tables_created() {
             failed=1
         fi
     done
+
+    mysql_error=$(mktemp)
+    route_intent_key=$(dc exec -T db mysql -u"$db_user" -p"$db_pass" "$db_name" -Nse "SELECT IFNULL(GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ','),'') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='route_intent' AND INDEX_NAME='PRIMARY' AND NON_UNIQUE=0;" 2>"$mysql_error")
+    if [ $? -ne 0 ]; then
+        ui_err "Database key verification query failed for route_intent."
+        cat "$mysql_error"
+        rm -f "$mysql_error"
+        return 1
+    fi
+    rm -f "$mysql_error"
+    if [ "$route_intent_key" != "id_user,kind" ]; then
+        ui_err "route_intent primary key must be (id_user, kind)."
+        failed=1
+    fi
 
     mysql_error=$(mktemp)
     charset_issues=$(dc exec -T db mysql -u"$db_user" -p"$db_pass" "$db_name" -Nse         "SELECT CONCAT(TABLE_NAME,'.',COLUMN_NAME,' = ',CHARACTER_SET_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME<>'utf8mb4' ORDER BY TABLE_NAME,ORDINAL_POSITION;"         2>"$mysql_error")
@@ -1587,6 +1609,17 @@ normalize_source_permissions() {
     done
     [ "$bad" -eq 0 ] || return 1
     log_info "Source permissions normalized on ${host_dir} (cron, cronbot, cronbot/.runtime, logs = ${puid}:${pgid} 775)"
+}
+
+remove_retired_source_files() {
+    local code_dir="$1" rel
+    [ -n "$code_dir" ] && [ -d "$code_dir" ] || return 0
+    for rel in cronbot/uptime_node.php src/Cron/Jobs/UptimeNodeJob.php; do
+        if [ -f "${code_dir}/${rel}" ] || [ -L "${code_dir}/${rel}" ]; then
+            rm -f "${code_dir}/${rel}" || { ui_err "Failed to remove the retired file ${code_dir}/${rel}."; return 1; }
+            log_info "Removed retired file ${rel} from ${code_dir}"
+        fi
+    done
 }
 
 resolve_php_fpm_owner() {
@@ -2995,6 +3028,11 @@ update_bot_source() {
 
     if [ -s "$temp_env" ]; then
         cp "$temp_env" "$env_path" || { rm -rf "$work_dir" "$temp_config" "$temp_env"; ui_err ".env restore failed for '${label}'."; return 1; }
+    fi
+
+    if ! remove_retired_source_files "$code_dir"; then
+        rm -rf "$work_dir" "$temp_config" "$temp_env"
+        return 1
     fi
 
     if ! normalize_source_permissions "$code_dir"; then

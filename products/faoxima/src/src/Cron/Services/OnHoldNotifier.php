@@ -6,6 +6,7 @@ use Faoxima\Core\Database\Db;
 use Faoxima\Cron\Runtime\CronRuntime;
 use Faoxima\Cron\Runtime\TaskState;
 use Faoxima\Services\Panels\Drivers\Marzban;
+use Faoxima\Services\Panels\Drivers\Zagros;
 use Faoxima\Services\Panels\Drivers\PasarGuard;
 use Faoxima\Services\Panels\Drivers\Rebecca;
 use PDO;
@@ -24,12 +25,19 @@ final class OnHoldNotifier
     public function run(): void
     {
         $this->scanMarzban();
+        $this->scan('zagros', static function (string $panel): array {
+            $users = Zagros::getusers($panel, "on_hold")['users'] ?? null;
+            return is_array($users) ? $users : [];
+        });
         if (method_exists(PasarGuard::class, 'pasarguardGetUsersByStatus')) {
             $this->scan('pasarguard', static function (string $panel): array {
                 $result = PasarGuard::pasarguardGetUsersByStatus($panel, 'on_hold');
                 return (!empty($result['status']) && is_array($result['users'] ?? null)) ? $result['users'] : [];
             });
         }
+        $this->scan('connector', static function (string $panel): array {
+            return \Faoxima\Services\Panels\Drivers\Connector::onHoldUsers($panel);
+        });
         if (method_exists(Rebecca::class, 'rebeccaGetOnHoldUsers')) {
             $this->scan('rebecca', static function (string $panel): array {
                 $result = Rebecca::rebeccaGetOnHoldUsers($panel);

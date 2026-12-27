@@ -25,7 +25,7 @@ TIPS = {
     "key": "کلید FIELD_ENCRYPTION_KEY نامعتبر است. کلید اصلی را بازیابی کن.",
     "provisioner": "ارتباط با سرویس نصب و کلید داخلی آن را بررسی کن.",
     "docker": "دسترسی سرویس نصب به Docker را بررسی کن.",
-    "image": "ایمیج فاکسیما را با docker compose --profile images build faoxima-image بساز.",
+    "image": "ایمیج فاکسیما و محصول دوم را با docker compose --profile images build faoxima-image mirza-image بساز.",
     "mariadb": "دسترسی کاربر نصب به MariaDB را بررسی کن.",
     "network": "شبکه‌های edge و customerdata را بررسی کن.",
     "https": "رکورد DNS، گواهی HTTPS، دامنه پنل و پورت‌های ۸۰ و ۴۴۳ را بررسی کن.",

@@ -19,58 +19,31 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::ok(['pending' => []]);
         }
 
-        $sbvSourceSql = (method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_has_schema') && \Faoxima\Payments\Receipts\Settings::hasSchema(\Faoxima\Api\Runtime\Db::pdo()))
-            ? " OR EXISTS (SELECT 1 FROM card_sms_payment csp WHERE csp.id_order = Payment_report.id_order)"
-            : '';
         try {
             $rows = \Faoxima\Api\Runtime\Db::fetchAll(
-                "SELECT id, id_order, time, price, payment_Status, Payment_Method,
-                        dec_not_confirmed, crypto_currency, crypto_tx_hash, tonpay_invoice_id, cubepay_payment_link, blupal_invoice_id, atlaspay_order_id,
-                        rialit_token, rialit_status, rialit_created_at, rialit_payer_amount, rialit_payer_fee,
-                        tetraminator_pay_id, tetraminator_status, tetraminator_created_at, tetraminator_payment_url, tetraminator_abandoned_at
-                   FROM Payment_report
+                "SELECT * FROM Payment_report
                   WHERE id_user = :u
-                    AND (payment_Status IN ('Unpaid','waiting','AwaitingHash','pending','expire')
+                    AND (payment_Status IN ('Unpaid','waiting','AwaitingHash','pending','processing','reconciling','manual_review','ManualPending')
                          OR (Payment_Method = 'tonpay' AND tonpay_gateway_mode = 'custom'
                              AND payment_Status = 'cancelled' AND tonpay_remote_status = 'pending'))
                     AND (Payment_Method <> 'rialit' OR COALESCE(rialit_abandoned_at, 0) = 0)
                     AND (Payment_Method <> 'tetraminator' OR COALESCE(tetraminator_abandoned_at, 0) = 0)
-                     AND Payment_Method IN ('plisio','nowpayment','digitaltron','arze digital offline','cart to cart','carttocart_pv','iranpay2','tonpay','rialit','tetraminator','cubepay','blupal','variza','abangateway','atlaspay')
-                    AND (source = 'miniapp'" . $sbvSourceSql . " OR (Payment_Method = 'tonpay' AND tonpay_gateway_mode = 'custom') OR (Payment_Method = 'atlaspay' AND atlaspay_gateway_mode = 'custom') OR Payment_Method = 'rialit' OR Payment_Method = 'tetraminator')
+                    AND Payment_Method IN ('plisio','nowpayment','digitaltron','arze digital offline','iranpay2','Currency Rial 2','tonpay','rialit','tetraminator','cubepay','residesh','blupal','variza','abangateway','atlaspay','blufox','zarinpal','Star Telegram','paymentnotverify','manual crypto recheck')
+                    AND COALESCE(direct_payment_done, 0) = 0
                   ORDER BY id DESC
-                  LIMIT 8",
+                  LIMIT 20",
                 [':u' => $userId]
             );
         } catch (Throwable $e) {
             \Faoxima\Api\Runtime\Logger::userFacing('PendingPayments fetch failed', ['err' => $e->getMessage()]);
-            \Faoxima\Api\Runtime\Response::ok(['pending' => []]);
+            $rows = [];
         }
 
-        if (!is_array($rows) || empty($rows)) {
-            \Faoxima\Api\Runtime\Response::ok(['pending' => []]);
+        if (!is_array($rows)) {
+            $rows = [];
         }
 
         $now = time();
-        $sbvMap = [];
-        if (method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_has_schema') && \Faoxima\Payments\Receipts\Settings::hasSchema(\Faoxima\Api\Runtime\Db::pdo())) {
-            $sbvIds = array_values(array_filter(array_map(static function ($r) {
-                return (string) ($r['id_order'] ?? '');
-            }, $rows)));
-            if (!empty($sbvIds)) {
-                try {
-                    $sbvRows = \Faoxima\Api\Runtime\Db::fetchAll(
-                        'SELECT id_order, expires_at, state FROM card_sms_payment WHERE id_order IN (' . implode(',', array_fill(0, count($sbvIds), '?')) . ')',
-                        $sbvIds
-                    );
-                    foreach ((array) $sbvRows as $sr) {
-                        $sbvMap[(string) $sr['id_order']] = $sr;
-                    }
-                } catch (Throwable $e) {
-                    $sbvMap = [];
-                }
-            }
-        }
-        $sbvActive = method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_active_payment') ? \Faoxima\Payments\Receipts\ReceiptOrders::activePayment(\Faoxima\Api\Runtime\Db::pdo(), $userId) : null;
         $seenMethods = [];
         $pending = [];
         $labels = [];
@@ -108,6 +81,8 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                     return !empty($labels['variza']) ? $labels['variza'] : 'واریزا';
                 case 'abangateway':
                     return !empty($labels['abangateway']) ? $labels['abangateway'] : 'آبان گیت وی';
+                case 'residesh':
+                    return !empty($labels['residesh']) ? $labels['residesh'] : 'رسیدش';
                 case 'atlaspay':
                     return !empty($labels['atlaspay']) ? $labels['atlaspay'] : 'اطلس‌پی';
                 case 'zarinpal':
@@ -124,6 +99,10 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 case 'star telegram':
                 case 'startelegrams':
                     return !empty($labels['text_star_telegram']) ? $labels['text_star_telegram'] : 'Telegram Stars';
+                case 'blufox':
+                    return 'بلو فاکس';
+                case 'manual crypto recheck':
+                    return 'بررسی دستی پرداخت ارزی';
                 case 'paymentnotverify':
                     return !empty($labels['textpaymentnotverify']) ? $labels['textpaymentnotverify'] : 'تایید پرداخت دستی';
                 default:
@@ -131,21 +110,16 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         };
 
+        $pdo = \Faoxima\Api\Runtime\Db::pdo();
         foreach ($rows as $r) {
             $createdAt = $this->parseLegacyTime((string)($r['time'] ?? ''));
             if ($createdAt === null) continue;
-            $customCancelEligible = null;
-
-            $method = (string)$r['Payment_Method'];
-            $methodLc = strtolower($method);
-            $hashVal = trim((string)($r['crypto_tx_hash'] ?? ''));
+            $summary = \Faoxima\Payments\Settlement\InvoiceActions::summary($pdo, $r);
+            $method = $summary['method'];
+            $methodLc = $method;
             $decVal = trim((string)($r['dec_not_confirmed'] ?? ''));
 
-            if ($methodLc === 'arze digital offline') {
-                if ($hashVal === '') continue;
-            } elseif (in_array($methodLc, ['cart to cart', 'carttocart_pv'], true)) {
-                if ($decVal === '' && !isset($sbvMap[(string) $r['id_order']])) continue;
-            } elseif ($methodLc === 'tonpay') {
+            if ($methodLc === 'tonpay') {
                 if (trim((string)($r['tonpay_invoice_id'] ?? '')) === '') continue;
             } elseif ($methodLc === 'tetraminator') {
                 if (trim((string)($r['tetraminator_pay_id'] ?? '')) === '') continue;
@@ -155,25 +129,22 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 if (trim((string)($r['blupal_invoice_id'] ?? '')) === '') continue;
             } elseif ($methodLc === 'atlaspay') {
                 if (trim((string)($r['atlaspay_order_id'] ?? '')) === '') continue;
-            } elseif (in_array($methodLc, ['plisio', 'nowpayment', 'digitaltron', 'iranpay2', 'variza', 'abangateway'], true)) {
-                if ($decVal === '') continue;
+            } elseif (in_array($methodLc, ['plisio', 'nowpayment', 'digitaltron', 'iranpay2', 'variza', 'abangateway', 'residesh'], true)) {
+                if ($decVal === '' && $methodLc !== 'digitaltron') continue;
             }
 
-            if ($createdAt + self::MAX_AGE_SEC < $now && !($methodLc === 'tonpay' && (string) ($r['payment_Status'] ?? '') !== 'expire' && method_exists(\Faoxima\Payments\Gateways\Tonpay\BotRuntime::class, 'tonpayCustomFetchReport') && \Faoxima\Payments\Gateways\Tonpay\PaymentOrders::fetchReport(\Faoxima\Api\Runtime\Db::pdo(), (string) $r['id_order']) !== null)) continue;
+            if (strtolower((string) $r['payment_Status']) === 'unpaid' && $createdAt + self::MAX_AGE_SEC < $now && !($methodLc === 'tonpay' && (string) ($r['payment_Status'] ?? '') !== 'expire' && method_exists(\Faoxima\Payments\Gateways\Tonpay\BotRuntime::class, 'tonpayCustomFetchReport') && \Faoxima\Payments\Gateways\Tonpay\PaymentOrders::fetchReport(\Faoxima\Api\Runtime\Db::pdo(), (string) $r['id_order']) !== null)) continue;
 
             $status = (string)($r['payment_Status'] ?? '');
             $windowSec = $this->methodWindow($method, false);
-            $expiresAt = isset($sbvMap[(string) $r['id_order']]) ? (int) $sbvMap[(string) $r['id_order']]['expires_at'] : $createdAt + $windowSec;
+            $expiresAt = $createdAt + $windowSec;
             if ($methodLc === 'tonpay' && $status !== 'expire' && method_exists(\Faoxima\Payments\Gateways\Tonpay\BotRuntime::class, 'tonpayCustomFetchReport')) {
                 $customRow = \Faoxima\Payments\Gateways\Tonpay\PaymentOrders::fetchReport(\Faoxima\Api\Runtime\Db::pdo(), (string) $r['id_order']);
                 if ($customRow !== null) {
-                    if (is_callable([\Faoxima\Payments\Gateways\Tonpay\PaymentOrders::class, 'buildState'])) {
-                        $customCancelEligible = !empty(\Faoxima\Payments\Gateways\Tonpay\PaymentOrders::buildState($customRow)['can_cancel']);
-                    }
                     if ((int) ($customRow['tonpay_review_deadline_at'] ?? 0) > 0) {
                         $expiresAt = (int) $customRow['tonpay_review_deadline_at'];
                     }
-                    if ($customCancelEligible) {
+                    if ($summary['cancel_eligible']) {
                         $expiresAt = max($expiresAt, $now + 60);
                     }
                 }
@@ -220,7 +191,8 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                     && strtolower(trim((string) ($r['tetraminator_status'] ?? ''))) !== 'paid';
                 $tetraminatorAwaitingResult = !$tetraminatorLinkAvailable;
             }
-            if ($status !== 'expire' && $expiresAt < $now && $methodLc !== 'rialit' && $methodLc !== 'tetraminator') {
+            if (strtolower($status) === 'unpaid' && $expiresAt < $now && !$summary['resumable']
+                && !in_array($methodLc, ['rialit', 'tetraminator', 'blufox'], true)) {
                 continue;
             }
 
@@ -237,7 +209,7 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'expires_at'    => $expiresAt,
                 'remaining_sec' => max(0, $expiresAt - $now),
                 'currency_code' => trim((string)($r['crypto_currency'] ?? '')) ?: null,
-                'verify'        => isset($sbvMap[(string) $r['id_order']]),
+                'verify'        => false,
                 'rialit'        => $methodLc === 'rialit' ? [
                     'token' => trim((string)($r['rialit_token'] ?? '')),
                     'remote_status' => strtolower(trim((string)($r['rialit_status'] ?? ''))),
@@ -254,16 +226,101 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                     'link_expires_at' => $tetraminatorLinkExpiresAt,
                     'awaiting_result' => $tetraminatorAwaitingResult,
                 ] : null,
-                'cancellable'   => isset($sbvMap[(string) $r['id_order']]) && $sbvActive !== null && (string) $sbvActive['id_order'] === (string) $r['id_order'] && !empty($sbvActive['cancellable']),
-                'cancel_eligible' => $customCancelEligible,
-                'resumable'     => isset($sbvMap[(string) $r['id_order']]) && $sbvActive !== null && (string) $sbvActive['id_order'] === (string) $r['id_order'] && !empty($sbvActive['resumable']),
+                'cancellable'   => false,
+                'cancel_eligible' => $summary['cancel_eligible'],
+                'cancel_mode'   => $summary['cancel_mode'],
+                'resumable'     => $summary['resumable'],
             ];
-            if (isset($sbvMap[(string) $r['id_order']]) && $sbvActive !== null && (string) $sbvActive['id_order'] === (string) $r['id_order']) {
-                $pending[count($pending) - 1]['amount'] = (int) $sbvActive['payable_toman'];
-            }
         }
 
-        \Faoxima\Api\Runtime\Response::ok(['pending' => $pending]);
+        $cardPending = $this->cardInvoices($userId, $resolveMethodLabel, $now);
+
+        \Faoxima\Api\Runtime\Response::ok(['pending' => array_merge($cardPending, $pending, $this->customGatewayInvoices($userId, $now))]);
+    }
+
+    private function customGatewayInvoices(string $userId, int $now): array
+    {
+        $pdo = \Faoxima\Api\Runtime\Db::pdo();
+        $attempt = \Faoxima\Payments\Gateways\CustomGateway\Store::openForUser($pdo, $userId);
+        if ($attempt === null) {
+            return [];
+        }
+        $report = \Faoxima\Payments\Gateways\CustomGateway\Store::report($pdo, (string) $attempt['id_order']);
+        if ($report === null) {
+            return [];
+        }
+        $view = \Faoxima\Payments\Gateways\CustomGateway\Checkout::publicView($attempt, $report);
+        $summary = \Faoxima\Payments\Settlement\InvoiceActions::summary($pdo, $report);
+        $expiresAt = (int) $attempt['expires_at'];
+        return [[
+            'order_id'      => (string) $attempt['id_order'],
+            'method'        => \Faoxima\Payments\Gateways\CustomGateway\Store::METHOD,
+            'method_label'  => (string) $attempt['display_name'],
+            'amount'        => (int) $report['price'],
+            'status'        => (string) $report['payment_Status'],
+            'created_at'    => (int) $attempt['created_at'],
+            'expires_at'    => $expiresAt,
+            'remaining_sec' => max(0, $expiresAt - $now),
+            'currency_code' => null,
+            'verify'        => false,
+            'rialit'        => null,
+            'tetraminator'  => null,
+            'custom_gateway' => $view,
+            'cancellable'   => false,
+            'cancel_eligible' => $summary['cancel_eligible'],
+            'cancel_mode'   => $summary['cancel_mode'],
+            'resumable'     => $summary['resumable'],
+        ]];
+    }
+
+
+    private function cardInvoices(string $userId, callable $methodLabel, int $now): array
+    {
+        try {
+            $invoices = \Faoxima\Payments\Receipts\CardInvoiceState::listActive(\Faoxima\Api\Runtime\Db::pdo(), $userId);
+        } catch (Throwable $e) {
+            \Faoxima\Api\Runtime\Logger::userFacing('PendingPayments card lookup failed', ['err' => $e->getMessage()]);
+            return [];
+        }
+        $items = [];
+        foreach ($invoices as $invoice) {
+            $report = $invoice['report'];
+            $createdAt = $this->parseLegacyTime((string) ($report['time'] ?? '')) ?? 0;
+            $csp = $invoice['csp'];
+            if ($csp !== null) {
+                $expiresAt = (int) $csp['expires_at'];
+            } elseif ($invoice['resumable'] && $createdAt > 0) {
+                $expiresAt = $createdAt + $this->methodWindow('cart to cart', false);
+            } else {
+                $expiresAt = 0;
+            }
+            if ($expiresAt <= $now) {
+                $expiresAt = 0;
+            }
+            $items[] = [
+                'order_id'      => $invoice['order_id'],
+                'method'        => (string) $report['Payment_Method'],
+                'method_label'  => $methodLabel((string) $report['Payment_Method']),
+                'amount'        => $invoice['amount'],
+                'status'        => (string) $report['payment_Status'],
+                'created_at'    => $createdAt,
+                'expires_at'    => $expiresAt,
+                'remaining_sec' => max(0, $expiresAt - $now),
+                'currency_code' => null,
+                'verify'        => $csp !== null,
+                'rialit'        => null,
+                'tetraminator'  => null,
+                'cancellable'   => $invoice['cancellable'],
+                'cancel_eligible' => null,
+                'resumable'     => $invoice['resumable'],
+                'card'          => [
+                    'state' => $invoice['state'],
+                    'status_label' => \Faoxima\Payments\Receipts\CardInvoiceState::message($invoice),
+                    'receipt' => $invoice['receipt'],
+                ],
+            ];
+        }
+        return $items;
     }
 
 

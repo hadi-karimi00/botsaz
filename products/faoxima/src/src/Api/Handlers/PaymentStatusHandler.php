@@ -81,7 +81,10 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
         $hashAt = (int)($report['crypto_hash_at'] ?? 0);
         $isCrypto = trim((string)($report['crypto_currency'] ?? '')) !== '';
 
-        if ($isCrypto && $hashAt > 0) {
+        $cryptoView = $isCrypto ? \Faoxima\Payments\Crypto\CryptoVerification::publicView($report, (string)$this->user['id']) : null;
+        if ($isCrypto && (int)($report['crypto_expires_at'] ?? 0) > 0) {
+            $expiresAt = (int)$report['crypto_expires_at'];
+        } elseif ($isCrypto && $hashAt > 0) {
             $expiresAt = $hashAt + 1800;
         } elseif ($isCrypto) {
             $expiresAt = 0;
@@ -109,21 +112,6 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
         $flow = $hasPurchaseTarget ? 'direct_buy' : ($pendingActionTag !== '' ? 'pending_action' : 'recharge');
-
-        // AbanGateway keeps no link column: the page address follows from the
-        // authority stored at create time, so a buyer who comes back to a
-        // pending order can reopen it.
-        $abangatewayUrl = null;
-        if ((string)($report['Payment_Method'] ?? '') === 'abangateway'
-            && $paymentStatus !== 'paid'
-            && is_callable([\Faoxima\Payments\Gateways\Abangateway\Client::class, 'payUrlFor'])) {
-            $abangatewayUrl = \Faoxima\Payments\Gateways\Abangateway\Client::payUrlFor((string)($report['dec_not_confirmed'] ?? ''));
-        }
-
-        $tonpayGatewayUrl = trim((string)($report['tonpay_invoice_url'] ?? ''));
-        if ((string)($report['Payment_Method'] ?? '') === 'tonpay' && is_callable([\Faoxima\Payments\Gateways\Tonpay\Client::class, 'selectPaymentUrl'])) {
-            $tonpayGatewayUrl = \Faoxima\Payments\Gateways\Tonpay\Client::selectPaymentUrl($tonpayGatewayUrl, $report['tonpay_web_invoice_url'] ?? '');
-        }
 
         $tonpayCustomView = null;
         if ((string)($report['Payment_Method'] ?? '') === 'tonpay'
@@ -201,14 +189,34 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
             ];
         }
 
+        $customGatewayView = null;
+        $customGatewayUrl = '';
+        if ((string) ($report['Payment_Method'] ?? '') === \Faoxima\Payments\Gateways\CustomGateway\Store::METHOD) {
+            $customGatewayAttempt = \Faoxima\Payments\Gateways\CustomGateway\Store::attempt(\Faoxima\Api\Runtime\Db::pdo(), $orderId);
+            $customGatewayView = \Faoxima\Payments\Gateways\CustomGateway\Checkout::publicView($customGatewayAttempt, $report);
+            if ($customGatewayAttempt !== null && \Faoxima\Payments\Gateways\CustomGateway\Checkout::linkAvailable($customGatewayAttempt, $report)) {
+                $customGatewayUrl = (string) $customGatewayAttempt['checkout_url'];
+            }
+            if ($customGatewayAttempt !== null && (int) $customGatewayAttempt['expires_at'] > 0) {
+                $expiresAt = (int) $customGatewayAttempt['expires_at'];
+            }
+        }
+
+        $recoveryView = (string) ($report['id_user'] ?? '') === (string) $this->user['id']
+            ? \Faoxima\Payments\Recovery\RecoveryFlow::publicState(\Faoxima\Api\Runtime\Db::pdo(), $report)
+            : null;
+
         $payload = [
             'order_id'         => $orderId,
             'payment_status'   => $paymentStatus,
+            'fulfillment_state'   => $recoveryView['state'] ?? null,
+            'fulfillment_message' => ($recoveryView['message'] ?? '') !== '' ? $recoveryView['message'] : null,
             'invoice_status'   => $invoiceStatus !== '' ? $invoiceStatus : null,
             'is_service_ready' => $isServiceReady,
             'service'          => $service,
             'reason'           => $reasonFa,
-            'method'           => (string)($report['Payment_Method'] ?? ''),
+            'method'           => (string) ($report['Payment_Method'] ?? ''),
+            'method_key'       => \Faoxima\Payments\Settlement\InvoiceActions::method($report),
             'amount'           => (int)($report['price'] ?? 0),
             'created_at'       => $createdAt,
             'expires_at'       => $expiresAt,
@@ -218,14 +226,34 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
             'currency_code'    => trim((string)($report['crypto_currency'] ?? '')) ?: null,
             'crypto_amount'    => trim((string)($report['crypto_amount']   ?? '')) ?: null,
             'wallet_to'        => trim((string)($report['crypto_wallet_to'] ?? '')) ?: null,
+            'crypto_invoice'   => (\Faoxima\Payments\Settlement\InvoiceActions::cryptoResumable($report)
+                || \Faoxima\Payments\Settlement\InvoiceActions::cryptoNeedsReceipt($report)) ? [
+                'order_id' => $orderId,
+                'currency' => (string) $report['crypto_currency'],
+                'network' => (string) $report['crypto_network'],
+                'wallet_to' => (string) $report['crypto_wallet_to'],
+                'wallet_memo' => (string) ($report['crypto_wallet_memo'] ?? ''),
+                'crypto_amount' => (string) $report['crypto_amount'],
+                'amount_toman' => (int) $report['price'],
+                'amount_toman_final' => (int) round((float) $report['crypto_amount'] * (float) $report['crypto_rate_irt']),
+                'verify_mode' => (string) ($report['crypto_verify_mode'] ?? ''),
+                'is_manual' => isset(\Faoxima\Payments\Crypto\ManualCrypto::crypto_manual_currencies()[(string) $report['crypto_currency']]),
+                'receipt_required' => \Faoxima\Payments\Settlement\InvoiceActions::cryptoNeedsReceipt($report),
+            ] : null,
+            'card_resumable'   => in_array(\Faoxima\Payments\Settlement\InvoiceActions::method($report), ['cart to cart', 'carttocart_pv'], true)
+                && !empty(\Faoxima\Payments\Receipts\CardInvoiceState::find(\Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $orderId)['resumable']),
             'verify'           => $sbvView,
+            'crypto'           => $cryptoView,
             'tonpay_custom'    => $tonpayCustomView,
             'atlaspay_custom'  => $atlaspayCustomView,
             'atlaspay_receipt' => $atlaspayReceipt,
             'rialit'           => $rialitMeta,
             'tetraminator'     => $tetraminatorMeta,
+            'custom_gateway'   => $customGatewayView,
             'fulfillment'      => ($sbvView !== null && method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_fulfillment_outcome')) ? \Faoxima\Payments\Receipts\Recovery::fulfillmentOutcome(\Faoxima\Api\Runtime\Db::pdo(), $orderId) : null,
-            'gateway_url'      => $rialitGatewayUrl ?: ($tetraminatorGatewayUrl ?: (trim((string)($report['tronado_payment_url'] ?? '')) ?: ($tonpayGatewayUrl ?: (trim((string)($report['cubepay_payment_link'] ?? '')) ?: (trim((string)($report['blupal_payment_link'] ?? '')) ?: (trim((string)($report['atlaspay_payment_url'] ?? '')) ?: (trim((string)($report['tetrapay_payment_link'] ?? '')) ?: $abangatewayUrl))))))),
+            'gateway_url'      => $customGatewayUrl ?: $rialitGatewayUrl ?: $tetraminatorGatewayUrl
+                ?: \Faoxima\Payments\Settlement\InvoiceActions::link($report),
+            'cancel_mode'      => \Faoxima\Payments\Settlement\InvoiceActions::cancellationMode(\Faoxima\Api\Runtime\Db::pdo(), $report),
         ];
 
         \Faoxima\Api\Runtime\Response::ok($payload);
@@ -250,7 +278,7 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
         $sbvView = method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_public_view') ? \Faoxima\Payments\Receipts\ReceiptOrders::publicView(\Faoxima\Api\Runtime\Db::pdo(), $orderId) : null;
         if ($report === null) {
             $report = \Faoxima\Api\Runtime\Db::fetchOne(
-                'SELECT * FROM Payment_report WHERE id_order = :o AND id_user = :u AND ' . ($sbvView !== null ? '1 = 1' : '(source = \'miniapp\' OR (Payment_Method = \'tonpay\' AND tonpay_gateway_mode = \'custom\') OR (Payment_Method = \'atlaspay\' AND atlaspay_gateway_mode = \'custom\') OR Payment_Method = \'rialit\' OR Payment_Method = \'tetraminator\')') . ' LIMIT 1',
+                'SELECT * FROM Payment_report WHERE id_order = :o AND id_user = :u LIMIT 1',
                 [
                     ':o' => $orderId,
                     ':u' => (string)$this->user['id'],
@@ -298,6 +326,15 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
 
         if ((string) ($report['Payment_Method'] ?? '') === 'tetraminator' && method_exists(\Faoxima\Payments\Gateways\Tetraminator\BotRuntime::class, 'tetraminatorPollThrottled')) {
             $fresh = \Faoxima\Payments\Gateways\Tetraminator\BotRuntime::tetraminatorPollThrottled($orderId, (string) $this->user['id']);
+            if (is_array($fresh)) {
+                $report = $fresh;
+            }
+            if (method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_del')) {
+                \Faoxima\Core\Cache\RedisCache::rx_redis_del($rxPayCacheKey);
+            }
+        }
+        if ((string) ($report['Payment_Method'] ?? '') === \Faoxima\Payments\Gateways\CustomGateway\Store::METHOD) {
+            $fresh = \Faoxima\Payments\Gateways\CustomGateway\Verification::pollThrottled(\Faoxima\Api\Runtime\Db::pdo(), $this->setting, $orderId, (string) $this->user['id']);
             if (is_array($fresh)) {
                 $report = $fresh;
             }

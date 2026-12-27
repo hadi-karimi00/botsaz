@@ -14,6 +14,7 @@ final class Schedules
             'croncard' => ['script' => 'croncard.php', 'admin_label' => 'کارت‌به‌کارت', 'instruction' => '💳 بررسی کارت‌به‌کارت — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'notifications' => ['script' => 'NoticationsService.php', 'admin_label' => 'اعلان‌ها', 'instruction' => '🔔 ارسال اعلان‌ها — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'payment_expire' => ['script' => 'payment_expire.php', 'admin_label' => 'انقضای پرداخت', 'instruction' => '⏳ بررسی انقضای پرداخت‌ها — %s', 'default' => ['unit' => 'minute', 'value' => 5]],
+            'fulfillment_recovery' => ['script' => 'fulfillment_recovery.php', 'admin_label' => 'پیگیری تحویل سفارش', 'instruction' => '🛟 پیگیری تحویل سفارش‌های پرداخت‌شده — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'sendmessage' => ['script' => 'sendmessage.php', 'admin_label' => 'ارسال پیام', 'instruction' => '📨 ارسال پیام زمان‌بندی‌شده — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'plisio' => ['script' => 'plisio.php', 'admin_label' => 'Plisio', 'instruction' => '💰 بررسی پرداخت Plisio — %s', 'default' => ['unit' => 'minute', 'value' => 3]],
             'activeconfig' => ['script' => 'activeconfig.php', 'admin_label' => 'فعال کانفیگ', 'instruction' => '✅ فعال‌سازی تنظیمات — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
@@ -25,16 +26,18 @@ final class Schedules
             'expireagent' => ['script' => 'expireagent.php', 'admin_label' => 'انقضای‌نماینده', 'instruction' => '👥 بررسی انقضای نمایندگان — %s', 'default' => ['unit' => 'minute', 'value' => 30]],
             'on_hold' => ['script' => 'on_hold.php', 'admin_label' => 'سرویس‌های معلق', 'instruction' => '⏸ بررسی سفارش‌های معلق — %s', 'default' => ['unit' => 'minute', 'value' => 15]],
             'configtest' => ['script' => 'configtest.php', 'admin_label' => 'تست تنظیمات', 'instruction' => '🧪 تست تنظیمات سیستم — %s', 'default' => ['unit' => 'minute', 'value' => 2]],
-            'uptime_node' => ['script' => 'uptime_node.php', 'admin_label' => 'Uptime نود', 'instruction' => '🌐 بررسی Uptime نودها — %s', 'default' => ['unit' => 'minute', 'value' => 15]],
             'uptime_panel' => ['script' => 'uptime_panel.php', 'admin_label' => 'Uptime پنل', 'instruction' => '🖥 بررسی Uptime پنل‌ها — %s', 'default' => ['unit' => 'minute', 'value' => 15]],
             'cryptocheck' => ['script' => 'cryptocheck.php', 'admin_label' => 'چک هش کریپتو', 'instruction' => '🪙 بررسی پرداخت‌های کریپتو — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'nowpaymentcheck' => ['script' => 'nowpaymentcheck.php', 'admin_label' => 'پولر NowPayments', 'instruction' => '💎 بررسی پرداخت‌های NowPayments — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'blupalcheck' => ['script' => 'blupalcheck.php', 'admin_label' => 'پولر بلوپال', 'instruction' => '💙 بررسی پرداخت‌های بلوپال — %s', 'default' => ['unit' => 'minute', 'value' => 2]],
+            'resideshcheck' => ['script' => 'resideshcheck.php', 'admin_label' => 'پولر رسیدش', 'instruction' => '💳 بررسی پرداخت‌های رسیدش — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'atlaspaycheck' => ['script' => 'atlaspaycheck.php', 'admin_label' => 'پولر اطلس‌پی', 'instruction' => '🌐 بررسی پرداخت‌های اطلس‌پی — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'tronadocheck' => ['script' => 'tronadocheck.php', 'admin_label' => 'پولر ترونادو', 'instruction' => '🔷 بازیابی وضعیت پرداخت‌های ترونادو — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'tonpaycheck' => ['script' => 'tonpaycheck.php', 'admin_label' => 'پولر تون‌پی', 'instruction' => '💠 بررسی پرداخت‌های تون‌پی — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'rialitcheck' => ['script' => 'rialitcheck.php', 'admin_label' => 'پولر ریالیت', 'instruction' => '💚 بررسی پرداخت‌های ریالیت — %s', 'default' => ['unit' => 'minute', 'value' => 2]],
             'tetraminatorcheck' => ['script' => 'tetraminatorcheck.php', 'admin_label' => 'پولر تترامیناتور', 'instruction' => '💎 بررسی پرداخت‌های تترامیناتور — %s', 'default' => ['unit' => 'minute', 'value' => 2]],
+            'customgatewaycheck' => ['script' => 'customgatewaycheck.php', 'admin_label' => 'پولر درگاه سفارشی API', 'instruction' => '💳 بررسی پرداخت‌های درگاه سفارشی API — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
+            'blufoxsync' => ['script' => 'blufoxsync.php', 'admin_label' => 'همگام‌سازی بلو فاکس', 'instruction' => '🦊 خواندن تراکنش‌های بلو فاکس — %s', 'default' => ['unit' => 'minute', 'value' => 1]],
             'remnawave_usage' => ['script' => 'remnawave_usage.php', 'admin_label' => 'مصرف رمن‌ویو', 'instruction' => '📊 بررسی مصرف کاربران رمن‌ویو — %s', 'default' => ['unit' => 'minute', 'value' => 15]],
             'logs_cleanup' => ['script' => 'logs_cleanup.php', 'admin_label' => 'پاکسازی لاگ API', 'instruction' => '🧹 پاکسازی لاگ‌های قدیمی API — %s', 'default' => ['unit' => 'day', 'value' => 7]],
             'pin_expire' => ['script' => 'pin_expire.php', 'admin_label' => 'انقضای پین پیام', 'instruction' => '📌 لغو خودکار پیام‌های پین‌شده منقضی — %s', 'default' => ['unit' => 'minute', 'value' => 5]],
@@ -202,6 +205,7 @@ final class Schedules
         $pdo = \Faoxima\Core\Database\Db::getDatabaseConnection();
         if (!($pdo instanceof PDO)) return false;
         $normalized = self::normalizeCronScheduleConfig($config, $definitions[$jobKey]['default']);
+        if (!Eligibility::acceptsSchedule($jobKey, $normalized)) return false;
         $enabled = $normalized['unit'] === 'disabled' ? 0 : 1;
         try {
             self::ensureCronRuntimeStateTable($pdo);
@@ -307,18 +311,42 @@ final class Schedules
         return implode("\n\n", $parts);
     }
 
-    public static function buildCronJobsKeyboard(): string
+    public const CRON_JOBS_PER_PAGE = 5;
+
+    public static function cronJobsPageOf(string $key): int
+    {
+        $index = array_search($key, array_map('strval', array_keys(self::getCronJobDefinitions())), true);
+        return $index === false ? 1 : intdiv((int) $index, self::CRON_JOBS_PER_PAGE) + 1;
+    }
+
+    public static function buildCronJobsKeyboard(int $page = 1): string
     {
         $definitions = self::getCronJobDefinitions();
         $schedules = self::loadCronSchedules();
+        $eligibility = Eligibility::evaluate();
+        $totalPages = max(1, (int) ceil(count($definitions) / self::CRON_JOBS_PER_PAGE));
+        $page = min(max(1, $page), $totalPages);
+        $pageDefinitions = array_slice($definitions, ($page - 1) * self::CRON_JOBS_PER_PAGE, self::CRON_JOBS_PER_PAGE, true);
         $rows = [];
-        foreach ($definitions as $key => $definition) {
-            $schedule = $schedules[$key] ?? $definition['default'];
+        foreach ($pageDefinitions as $key => $definition) {
+            $schedule = Eligibility::configuredSchedule((string) $key, $schedules[$key] ?? $definition['default'], $definition['default']);
+            $scheduleLabel = self::describeCronSchedule($schedule);
+            if (($eligibility[$key] ?? null) === false) $scheduleLabel = '⏸ ' . $scheduleLabel;
             $rows[] = [
-                ['text' => '⚙️ تنظیمات', 'callback_data' => "cronjob_config-{$key}"],
-                ['text' => self::describeCronSchedule($schedule), 'callback_data' => 'cronjob_display'],
+                ['text' => '⚙️ تنظیمات', 'callback_data' => "cronjob_config-{$key}-{$page}"],
+                ['text' => $scheduleLabel, 'callback_data' => 'cronjob_display'],
                 ['text' => $definition['admin_label'], 'callback_data' => 'cronjob_display'],
             ];
+        }
+        if ($totalPages > 1) {
+            $navRow = [];
+            if ($page > 1) {
+                $navRow[] = ['text' => 'قبلی', 'callback_data' => 'cronjobs_page-' . ($page - 1)];
+            }
+            if ($page < $totalPages) {
+                $navRow[] = ['text' => 'بعدی', 'callback_data' => 'cronjobs_page-' . ($page + 1)];
+            }
+            $rows[] = $navRow;
         }
         $rows[] = [['text' => '⚙️ تنظیم ورکرها', 'callback_data' => 'cronworkers_settings']];
         $rows[] = [['text' => '🔙 بازگشت به تنظیمات کرون', 'callback_data' => 'featcat_crons']];
@@ -431,6 +459,12 @@ final class Schedules
                     $pdo,
                     "SELECT 1 FROM Payment_report WHERE $paymentWindow AND payment_Status = 'Unpaid' AND Payment_Method = 'blupal'"
                     . " AND blupal_invoice_id IS NOT NULL AND blupal_invoice_id <> '' LIMIT 1"
+                );
+            case 'resideshcheck':
+                return self::rx_cron_work_probe(
+                    $pdo,
+                    "SELECT 1 FROM Payment_report WHERE $paymentWindow AND payment_Status = 'Unpaid' AND Payment_Method = 'residesh'"
+                    . " AND dec_not_confirmed IS NOT NULL AND dec_not_confirmed <> '' LIMIT 1"
                 );
             case 'nowpaymentcheck':
                 return self::rx_cron_work_probe(
@@ -588,24 +622,26 @@ final class Schedules
                         . " AND finalize_state IS NOT NULL"
                         . " AND (finalize_state = 'pending' OR notify_state IN ('pending','failed','sending')) LIMIT 1"
                     ),
+                    static fn() => \Faoxima\Services\Fulfillment\WalletRecovery::hasPurchaseWork($pdo, (int) $now),
                 ]);
             case 'payment_expire':
                 $rxCutoff = date('Y/m/d H:i:s', $now - 1800);
                 $rxTonpayCutoff = date('Y/m/d H:i:s', $now - 86400);
                 $rxReceiptCutoff = date('Y/m/d H:i:s', $now - 600);
                 return self::rx_cron_work_combine([
+                    static fn() => \Faoxima\Payments\Receipts\ReceiptRetention::hasExpiredUnpaidPaymentsToPurge($pdo),
                     static fn() => self::rx_cron_work_probe(
                         $pdo,
                         "SELECT 1 FROM Payment_report WHERE $paymentWindow AND payment_Status = 'Unpaid'"
                         . " AND (crypto_currency IS NULL OR crypto_currency = '')"
-                        . " AND Payment_Method != 'tonpay' AND Payment_Method != 'rialit' AND Payment_Method != 'tetraminator' AND time < ? LIMIT 1",
+                        . " AND Payment_Method != 'tonpay' AND Payment_Method != 'rialit' AND Payment_Method != 'tetraminator' AND Payment_Method != 'blufox' AND Payment_Method != 'customgw' AND time < ? LIMIT 1",
                         [$rxCutoff]
                     ),
                     static fn() => self::rx_cron_work_probe(
                         $pdo,
                         "SELECT 1 FROM card_sms_payment csp INNER JOIN Payment_report pr ON pr.id_order = csp.id_order"
                         . " WHERE csp.state = 'open' AND csp.deposit_id IS NULL AND csp.expires_at <= ?"
-                        . " AND pr.payment_Status = 'Unpaid' LIMIT 1",
+                        . " AND pr.payment_Status = 'Unpaid' AND pr.Payment_Method <> 'blufox' LIMIT 1",
                         [(int) $now],
                         'card_sms_payment'
                     ),
@@ -657,6 +693,20 @@ final class Schedules
                     [(int) $now],
                     'auto_file_delivery_queue'
                 );
+            case 'customgatewaycheck':
+                return \Faoxima\Payments\Gateways\CustomGateway\Store::hasWork($pdo);
+            case 'fulfillment_recovery':
+                return self::rx_cron_work_combine([
+                    static fn() => self::rx_cron_work_probe(
+                        $pdo,
+                        "SELECT 1 FROM fulfillment_recovery WHERE "
+                        . \Faoxima\Payments\Recovery\RecoveryStore::dueSql() . " LIMIT 1",
+                        [(int) $now, (int) $now],
+                        'fulfillment_recovery'
+                    ),
+                    static fn() => \Faoxima\Payments\Recovery\RecoveryStore::discover($pdo, (int) $now, 1) !== [],
+                    static fn() => \Faoxima\Services\Fulfillment\WalletRecovery::dueReviews($pdo, (int) $now, 1) !== [],
+                ]);
             case 'xui_inbound_sync':
                 return self::rx_cron_work_probe(
                     $pdo,

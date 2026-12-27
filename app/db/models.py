@@ -29,7 +29,7 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(64))
     first_name: Mapped[str | None] = mapped_column(String(128))
     ref_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
-    balance_usd: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False, default=0)
+    balance_toman: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False, default=0)
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_banned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
@@ -64,8 +64,8 @@ class Plan(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)  # monthly|hourly|trial
     months: Mapped[int | None] = mapped_column(Integer)
     trial_hours: Mapped[int | None] = mapped_column(Integer)
-    price_usd: Mapped[object | None] = mapped_column(Numeric(18, 8))       # monthly/trial price (monthly kind)
-    hourly_price_usd: Mapped[object | None] = mapped_column(Numeric(18, 8))  # hourly kind
+    price_toman: Mapped[object | None] = mapped_column(Numeric(18, 8))       # monthly/trial price (monthly kind)
+    hourly_price_toman: Mapped[object | None] = mapped_column(Numeric(18, 8))  # hourly kind
     min_balance_hours: Mapped[int] = mapped_column(Integer, default=48, nullable=False)
     cpu_limit: Mapped[object] = mapped_column(Numeric(6, 2), nullable=False, default=1)  # cores
     mem_limit_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=512)
@@ -132,7 +132,7 @@ class Transaction(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     # topup|purchase|renewal|hourly_charge|refund|referral_commission|admin_adjust
-    amount_usd: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False)  # signed
+    amount_toman: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False)  # signed
     balance_after: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(191), nullable=False)
     ref: Mapped[str | None] = mapped_column(String(128))
@@ -147,7 +147,7 @@ class Payment(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     gateway: Mapped[str] = mapped_column(String(32), nullable=False)  # manual|nowpayments|plisio
     gateway_invoice_id: Mapped[str | None] = mapped_column(String(191))
-    amount_usd: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False)
+    amount_toman: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     # pending|awaiting_approval|confirmed|partial|expired|failed|rejected
     raw_payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -173,3 +173,19 @@ class AuditLog(Base):
     target: Mapped[str | None] = mapped_column(String(191))
     meta: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class Campaign(Base):
+    __tablename__ = "campaigns"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    owner: Mapped[int] = mapped_column(BigInteger)
+    source: Mapped[int] = mapped_column(BigInteger)
+    audience: Mapped[str] = mapped_column(String(48))
+    mode: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    recipients: Mapped[list] = mapped_column(JSONB)
+    sent: Mapped[int] = mapped_column(default=0)
+    failed: Mapped[int] = mapped_column(default=0)
+    skipped: Mapped[int] = mapped_column(default=0)
+    retry_at: Mapped[int] = mapped_column(BigInteger, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

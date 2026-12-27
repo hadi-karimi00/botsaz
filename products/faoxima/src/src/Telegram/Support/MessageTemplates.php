@@ -9,9 +9,11 @@ final class MessageTemplates
     public static function categories(): array
     {
         $titles = [
+            'msg_checkout' => ['پرداخت سفارش و انتخاب کیف پول', 'wallet'],
             'msg_pay_card' => ['پیام‌های کارت‌به‌کارت', 'wallet'],
             'msg_pay_crypto' => ['پیام‌های ارز دیجیتال و هش', 'coins'],
             'msg_pay_forapp' => ['تأیید خودکار واریز (ForApp)', 'wallet'],
+            'msg_pay_blufox' => ['بلو فاکس', 'credit-card'],
             'msg_pay_gateways' => ['پیام‌های درگاه‌ها (ریالیت و اطلس‌پی)', 'wallet'],
             'msg_pay_atlaspay' => ['اطلس‌پی: صفحهٔ پرداخت و وضعیت‌ها', 'credit-card'],
             'msg_pay_tonpay' => ['تون‌پی: وضعیت‌ها و هشدارها', 'wallet'],
@@ -24,6 +26,7 @@ final class MessageTemplates
             'msg_pay_followup' => ['پیگیری، لغو و هشدارهای تراکنش', 'wallet'],
             'msg_btn_payment' => ['برچسب دکمه‌های پرداخت', 'wallet'],
             'msg_pay_refund' => ['بازگشت وجه و اعتبار کیف پول', 'coins'],
+            'msg_pay_recovery' => ['پیگیری تحویل سفارش پس از پرداخت', 'wallet'],
             'msg_support' => ['پشتیبانی و تیکت', 'ticket'],
             'msg_service_info' => ['اطلاعات تکمیلی سرویس', 'circle-info'],
             'msg_btn_common' => ['برچسب دکمه‌های عمومی', 'gear'],
@@ -85,6 +88,17 @@ final class MessageTemplates
         return (string) Texts::faoxima_textbot_get($key, $definition['default']);
     }
 
+    public static function getWithDiscount(string $key, array $vars, array $resolution, array $raw = []): string
+    {
+        $definition = self::definitions()[$key] ?? null;
+        if ($definition === null) {
+            return '';
+        }
+        $template = (string) Texts::faoxima_textbot_get($key, $definition['default']);
+        $template = \Faoxima\Orders\Discounts\ProductDiscount::renderTemplate($template, $resolution);
+        return self::fill($definition, $template, $vars, $raw, true);
+    }
+
     private static function resolve(string $key, array $vars, array $raw, bool $escape): string
     {
         $definition = self::definitions()[$key] ?? null;
@@ -92,6 +106,11 @@ final class MessageTemplates
             return '';
         }
         $template = (string) Texts::faoxima_textbot_get($key, $definition['default']);
+        return self::fill($definition, $template, $vars, $raw, $escape);
+    }
+
+    private static function fill(array $definition, string $template, array $vars, array $raw, bool $escape): string
+    {
         $replacements = [];
         foreach (array_keys($definition['vars']) as $name) {
             if (array_key_exists($name, $raw)) {
@@ -123,6 +142,38 @@ final class MessageTemplates
         $d['payment_already_confirmed'] = self::def('msg_pay_card', 'تراکنش قبلاً تأیید شده', "❗️ تراکنش شما توسط ربات تایید گردیده است.");
         $d['payment_expired_no_receipt'] = self::def('msg_pay_card', 'پایان مهلت تراکنش', "❗زمان این تراکنش به پایان رسیده و امکان پرداخت این تراکنش وجود ندارد.");
         $d['payment_card_ask_receipt_image'] = self::def('msg_pay_card', 'درخواست تصویر رسید', "🖼 تصویر رسید خود را ارسال نمایید");
+        $d['payment_card_invoice_open'] = self::def('msg_pay_card', 'فاکتور باز بدون رسید', "یک فاکتور کارت‌به‌کارت باز دارید که هنوز رسید آن را ارسال نکرده‌اید.");
+        $d['payment_card_invoice_open_auto'] = self::def('msg_pay_card', 'فاکتور باز در انتظار واریز (بدون رسید)', "یک فاکتور کارت‌به‌کارت باز دارید که در انتظار واریز است.");
+        $d['payment_card_invoice_submitted'] = self::def('msg_pay_card', 'رسید ارسال شده و در انتظار بررسی', "رسید شما برای ادمین ارسال شد. لطفاً منتظر بررسی بمانید.");
+        $d['payment_card_invoice_uploading'] = self::def('msg_pay_card', 'رسید در حال ارسال', "رسید شما در حال ارسال است. لطفاً چند لحظه دیگر دوباره بررسی کنید.");
+        $d['payment_card_invoice_detected'] = self::def('msg_pay_card', 'واریز شناسایی شده', "واریز شما شناسایی شده و در حال تأیید است.");
+        $d['payment_card_invoice_processing'] = self::def('msg_pay_card', 'پرداخت قبلی در حال پردازش', "پرداخت قبلی شما در حال پردازش است. لطفاً منتظر بمانید.");
+        $d['payment_card_invoice_notice'] = self::def('msg_pay_card', 'قالب اعلان فاکتور کارت‌به‌کارت', "⚠️ {message}\n\n🛒 کد پیگیری: <code>{order_id}</code>\n💰 مبلغ: {amount} تومان", [
+            'message' => 'متن وضعیت فاکتور',
+            'order_id' => 'کد پیگیری پرداخت',
+            'amount' => 'مبلغ به تومان با جداکنندهٔ هزارگان',
+        ]);
+        $d['payment_card_invoice_deadline'] = self::def('msg_pay_card', 'مهلت فاکتور با تأیید خودکار', "⏳ مهلت پرداخت: تا ساعت {expires_at}", ['expires_at' => 'ساعت پایان مهلت پرداخت']);
+        $d['payment_card_invoice_cancelled'] = self::def('msg_pay_card', 'پیام پس از لغو فاکتور', "❌ فاکتور لغو شد.\n🛒 کد پیگیری: <code>{order_id}</code>\n\nاکنون می‌توانید پرداخت جدیدی ایجاد کنید.", ['order_id' => 'کد پیگیری پرداخت']);
+        $d['payment_card_invoice_cancel_done_alert'] = self::def('msg_pay_card', 'لغو فاکتور انجام شد (اعلان کوتاه)', "✅ فاکتور لغو شد.");
+        $d['payment_card_btn_invoice_continue'] = self::def('msg_pay_card', 'برچسب دکمهٔ ادامه و ارسال رسید', "ادامه و ارسال رسید");
+        $d['payment_card_btn_invoice_cancel'] = self::def('msg_pay_card', 'برچسب دکمهٔ لغو فاکتور', "لغو فاکتور");
+        $d['payment_card_btn_invoice_new'] = self::def('msg_pay_card', 'برچسب دکمهٔ پرداخت جدید پس از لغو', "💳 پرداخت کارت‌به‌کارت جدید");
+        $d['payment_card_dest_missing'] = self::def('msg_pay_card', 'قالب فاکتور بدون کارت مقصد قابل نمایش', "⚠️ {message}\n\n🛒 کد پیگیری: <code>{order_id}</code>\n💰 مبلغ: {amount} تومان\n\n{followup}", [
+            'message' => 'دلیل نمایش داده نشدن کارت',
+            'order_id' => 'کد پیگیری پرداخت',
+            'amount' => 'مبلغ به تومان با جداکنندهٔ هزارگان',
+            'followup' => 'راهنمای ادامه',
+        ]);
+        $d['payment_card_dest_unknown'] = self::def('msg_pay_card', 'کارت مقصد فاکتور ثبت نشده', "اطلاعات کارت مقصد این فاکتور ثبت نشده است.");
+        $d['payment_card_dest_unavailable'] = self::def('msg_pay_card', 'کارت مقصد فاکتور در دسترس نیست', "کارت مقصد این فاکتور دیگر در دسترس نیست.");
+        $d['payment_card_dest_partial'] = self::def('msg_pay_card', 'یکی از کارت‌های فاکتور در دسترس نیست', "⚠️ یکی از کارت‌های این فاکتور دیگر در دسترس نیست. اگر قبلاً به آن واریز کرده‌اید، همین فاکتور را پیگیری کنید.");
+        $d['payment_card_dest_followup_receipt'] = self::def('msg_pay_card', 'راهنمای فاکتور بدون کارت (با رسید)', "اگر مبلغ را واریز کرده‌اید، رسید همین فاکتور را ارسال کنید. اگر واریز نکرده‌اید، فاکتور را لغو کنید و پرداخت جدید بسازید.");
+        $d['payment_card_dest_followup_auto'] = self::def('msg_pay_card', 'راهنمای فاکتور بدون کارت (تأیید خودکار)', "اگر مبلغ را واریز کرده‌اید، منتظر تأیید خودکار بمانید و فاکتور را لغو نکنید. اگر واریز نکرده‌اید، فاکتور را لغو کنید و پرداخت جدید بسازید.");
+        $d['payment_card_extra_destination'] = self::def('msg_pay_card', 'سطر کارت مقصد اضافی', "💳 <code>{card_number}</code>\n👤 {card_holder}", [
+            'card_number' => 'شماره کارت',
+            'card_holder' => 'نام صاحب کارت',
+        ]);
         $d['payment_internal_error_restart'] = self::def('msg_pay_card', 'خطای داخلی پرداخت', "❌ خطای داخلی. مراحل پرداخت را از ابتدا انجام دهید.");
         $d['payment_card_invalid_selection'] = self::def('msg_pay_card', 'کارت انتخاب‌شده نامعتبر', "❌ کارت انتخاب‌شده معتبر نیست. لطفاً دوباره تلاش کنید.");
         $d['payment_card_none_active_contact_support'] = self::def('msg_pay_card', 'نبود کارت فعال', "❌ کارت بانکی فعالی یافت نشد. با پشتیبانی تماس بگیرید.");
@@ -142,8 +193,89 @@ final class MessageTemplates
         $d['payment_crypto_receipt_photo_required'] = self::def('msg_pay_crypto', 'الزام ارسال عکس رسید', "❌ عکس دریافت نشد. لطفاً <b>عکس رسید تراکنش</b> را ارسال کنید (اجباری — فاکتور بدون عکس رسید برای ادمین ثبت نمی‌شود).");
         $d['payment_invoice_canceled'] = self::def('msg_pay_crypto', 'لغو فاکتور', "✅ فاکتور لغو شد.");
 
-        $d['payment_forapp_pending_exists'] = self::def('msg_pay_forapp', 'وجود پرداخت ناتمام', "شما یک پرداخت ناتمام دارید. برای ایجاد پرداخت جدید، ابتدا پرداخت قبلی را تکمیل یا لغو کنید.");
-        $d['payment_forapp_auto_verification'] = self::def('msg_pay_forapp', 'راهنمای پرداخت با تأیید خودکار', "🔐 <b>تأیید خودکار واریز فعال است</b>\n<blockquote>💰 مبلغ سفارش/شارژ: {principal} تومان\n🏷 کارمزد شناسایی: {fee} تومان\n✅ مبلغ دقیق قابل واریز: <b>{payable} تومان</b>\n🔢 معادل ریالی: <code>{payable_rial}</code> ریال</blockquote>\n⚠️ دقیقاً همین مبلغ را یکجا واریز کنید؛ مبلغ کمتر، بیشتر یا چند واریز جداگانه به‌صورت خودکار تأیید نمی‌شود.\nℹ️ کارمزد شناسایی جزو شارژ کیف پول یا مبلغ سفارش نیست و بازگردانده نمی‌شود.\n⏳ مهلت پرداخت تا ساعت <b>{expires_at}</b>\n🤖 پس از واریز، پرداخت به‌صورت خودکار بررسی و تأیید می‌شود.\n📤 اگر تا ساعت {receipt_after} تأیید نشد، می‌توانید رسید را ارسال کنید.", [
+        $bfx = static function (string $label, string $default, array $vars = []): array {
+            return self::def('msg_pay_blufox', $label, $default, $vars);
+        };
+        $bfxTitle = ['title' => 'نام نمایشی درگاه'];
+        $bfxOrder = ['order_id' => 'کد پیگیری پرداخت'];
+        $d['payment_blufox_invoice'] = $bfx('قالب فاکتور پرداخت', "<b>{title}</b>\n\n💳 کارت مقصد ({bank_name}):\n<code>{card_number}</code>\n👤 به نام: {card_holder}\n\n💰 مبلغ دقیق قابل پرداخت:\n<code>{payable_rial}</code> ریال ({payable} تومان)\n🧾 مبلغ سفارش: {order_amount} تومان\n🏷 کارمزد شناسایی: {fee} تومان\n⏳ مهلت پرداخت تا ساعت {deadline} ({minutes} دقیقه)\n\n{instructions}\n⚠️ {amount_warning}\nℹ️ {card_only_warning}\n{receipt_hint}\n\n🛒 کد پیگیری: <code>{order_id}</code>", $bfxTitle + [
+            'bank_name' => 'نام بانک مقصد',
+            'card_number' => 'شماره کارت مقصد',
+            'card_holder' => 'نام صاحب کارت',
+            'payable_rial' => 'مبلغ دقیق به ریال',
+            'payable' => 'مبلغ دقیق به تومان',
+            'order_amount' => 'مبلغ سفارش به تومان',
+            'fee' => 'کارمزد شناسایی به تومان',
+            'deadline' => 'ساعت پایان مهلت',
+            'minutes' => 'دقیقه باقی‌مانده',
+            'order_id' => 'کد پیگیری پرداخت',
+            'instructions' => 'متن راهنمای پرداخت',
+            'amount_warning' => 'هشدار مبلغ دقیق',
+            'card_only_warning' => 'هشدار کارت‌به‌کارت',
+            'receipt_hint' => 'راهنمای ارسال رسید (فقط وقتی فعال باشد)',
+        ]);
+        $d['payment_blufox_instructions'] = $bfx('راهنمای پرداخت', "دقیقاً همین مبلغ را کارت‌به‌کارت کنید؛ پرداخت پس از ثبت در حساب بانکی خودکار بررسی می‌شود.");
+        $d['payment_blufox_amount_warning'] = $bfx('هشدار مبلغ دقیق', "مبلغ را دقیق و بدون گرد کردن واریز کنید؛ مبلغ متفاوت ممکن است خودکار تأیید نشود.");
+        $d['payment_blufox_card_only_warning'] = $bfx('هشدار روش واریز', "کارت‌به‌کارت، پل و انتقال از سپرده قابل بررسی هستند. برای اینکه پرداخت راحت‌تر شناسایی شود، مبلغ دقیق فاکتور را واریز کنید.");
+        $d['payment_blufox_receipt_hint'] = $bfx('راهنمای ارسال رسید در فاکتور', "📤 اگر تأیید نشد، از ساعت {receipt_after} می‌توانید رسید ارسال کنید.", ['receipt_after' => 'ساعت امکان ارسال رسید']);
+        $d['payment_blufox_status_view'] = $bfx('قالب پیام وضعیت فاکتور', "<b>{title}</b>\n\n{status}\n\n💰 مبلغ: {payable} تومان\n🛒 کد پیگیری: <code>{order_id}</code>", $bfxTitle + [
+            'status' => 'متن وضعیت',
+            'payable' => 'مبلغ به تومان',
+            'order_id' => 'کد پیگیری پرداخت',
+        ]);
+        $d['payment_blufox_status_deadline'] = $bfx('وضعیت: پایان مهلت و بررسی نهایی', "مهلت پرداخت به پایان رسیده است. در حال بررسی نهایی تراکنش‌های بانکی هستیم؛ اگر در مهلت واریز کرده‌اید، پرداخت شما تأیید می‌شود.");
+        $d['payment_blufox_status_confirming'] = $bfx('وضعیت: در حال تکمیل', "واریز شما شناسایی شد و در حال تکمیل سفارش است.");
+        $d['payment_blufox_status_under_review'] = $bfx('وضعیت: در انتظار تأیید پشتیبانی', "واریز شما شناسایی شد و برای تأیید نهایی در انتظار بررسی پشتیبانی است.");
+        $d['payment_blufox_status_receipt_review'] = $bfx('وضعیت: رسید در حال بررسی', "رسید شما ثبت شد و در انتظار بررسی است؛ بررسی خودکار تراکنش بانک هم ادامه دارد.");
+        $d['payment_blufox_status_paid'] = $bfx('وضعیت: تأیید شده', "پرداخت با موفقیت تأیید شد.");
+        $d['payment_blufox_status_expired'] = $bfx('وضعیت: منقضی', "مهلت این فاکتور به پایان رسید. اگر مبلغی واریز کرده‌اید، با پشتیبانی تماس بگیرید.");
+        $d['payment_blufox_status_canceled'] = $bfx('وضعیت: لغو شده', "این فاکتور لغو شد.");
+        $d['payment_blufox_status_rejected'] = $bfx('وضعیت: رد شده', "این پرداخت تأیید نشد. برای پیگیری با پشتیبانی تماس بگیرید.");
+        $d['payment_blufox_check_footer'] = $bfx('قالب نتیجه بررسی زیر فاکتور', "{message}\n🕒 آخرین بررسی: {checked_at}", ['message' => 'نتیجه بررسی', 'checked_at' => 'تاریخ و ساعت آخرین بررسی']);
+        $d['payment_blufox_check_running'] = $bfx('بررسی: در حال انجام', "🔎 در حال بررسی تراکنش‌های بانک…");
+        $d['payment_blufox_check_confirmed'] = $bfx('بررسی: تأیید شد', "✅ پرداخت شما تأیید شد.");
+        $d['payment_blufox_check_processing'] = $bfx('بررسی: واریز پیدا شد', "✅ واریز شما در تراکنش‌های بانک پیدا شد و سفارش در حال تکمیل است.");
+        $d['payment_blufox_check_review'] = $bfx('بررسی: منتظر پشتیبانی', "🔎 واریز شما پیدا شد و در انتظار بررسی و تأیید پشتیبانی است.");
+        $d['payment_blufox_check_pending'] = $bfx('بررسی: واریز مطابقی پیدا نشد', "⏳ تراکنش‌های بانک در بازه این فاکتور بررسی شد و واریز مطابقی پیدا نشد. اگر همین الان واریز کرده‌اید چند دقیقه دیگر دوباره بررسی کنید؛ بررسی خودکار هم ادامه دارد.");
+        $d['payment_blufox_check_incomplete'] = $bfx('بررسی: ناتمام ماند', "⏳ بررسی کامل نشد و هنوز همه تراکنش‌های بازه این فاکتور خوانده نشده است. فاکتور شما در انتظار می‌ماند و تأیید خودکار ادامه دارد.");
+        $d['payment_blufox_check_unavailable'] = $bfx('بررسی: تأیید موقتاً ممکن نیست', "⚠️ تأیید پرداخت موقتاً در دسترس نیست. فاکتور شما در انتظار می‌ماند و پرداخت به‌صورت خودکار دوباره بررسی می‌شود.");
+        $d['payment_blufox_check_ambiguous'] = $bfx('بررسی: واریز مشترک بین چند فاکتور', "🔎 یک واریز در محدوده مبلغ فاکتور شما دریافت شد. در آن زمان چند فاکتور باز بود، به همین دلیل واریز برای بررسی مدیر ارسال شد.");
+        $d['payment_blufox_check_deposit_conflict'] = $bfx('بررسی: چند واریز هم‌مبلغ برای یک فاکتور', "🔎 چند واریز هم‌مبلغ برای فاکتور شما پیدا شد. انتخاب واریز درست در انتظار بررسی مدیر است.");
+        $d['payment_blufox_check_busy'] =$bfx('بررسی: مشغول', "⏳ بررسی تراکنش‌های بانک در حال انجام است؛ چند لحظه دیگر دوباره امتحان کنید.");
+        $d['payment_blufox_check_rate_limited'] = $bfx('بررسی: محدودیت زمانی', "⏳ لطفاً {seconds} ثانیه دیگر دوباره بررسی کنید.", ['seconds' => 'ثانیه باقی‌مانده']);
+        $d['payment_blufox_not_found'] = $bfx('فاکتور پیدا نشد', "فاکتور پیدا نشد.");
+        $d['payment_blufox_active_exists'] = $bfx('فاکتور فعال قبلی', "⏳ شما یک فاکتور {title} فعال دارید. ابتدا آن را پرداخت یا لغو کنید.", $bfxTitle);
+        $d['payment_blufox_cancel_confirm'] = $bfx('تأیید لغو فاکتور', "⚠️ آیا از لغو این فاکتور اطمینان دارید؟\n\nاگر مبلغ را واریز کرده‌اید فاکتور را لغو نکنید؛ پرداخت به‌صورت خودکار شناسایی می‌شود.", $bfxOrder);
+        $d['payment_blufox_cancel_done'] = $bfx('لغو انجام شد', "فاکتور {title} لغو شد.", $bfxTitle);
+        $d['payment_blufox_cancel_locked'] = $bfx('لغو ممکن نیست: واریز شناسایی شده', "واریز شما شناسایی شده و امکان لغو فاکتور وجود ندارد.");
+        $d['payment_blufox_cancel_unavailable'] = $bfx('لغو ممکن نیست', "لغو این فاکتور در وضعیت فعلی ممکن نیست.");
+        $d['payment_blufox_expired_notice'] = $bfx('اعلان پایان مهلت فاکتور', "⌛️ مهلت فاکتور {title} به پایان رسید.\n\n🛒 کد پیگیری: <code>{order_id}</code>\nاگر در مهلت مبلغ را واریز کرده‌اید، با پشتیبانی تماس بگیرید.", $bfxTitle + $bfxOrder);
+        $d['payment_blufox_error_amount_range'] = $bfx('خطا: مبلغ خارج از بازه', "❌ مبلغ پرداخت با {title} باید بین {min} و {max} تومان باشد.", $bfxTitle + ['min' => 'حداقل مبلغ', 'max' => 'حداکثر مبلغ']);
+        $d['payment_blufox_error_disabled'] = $bfx('خطا: درگاه غیرفعال', "❌ درگاه {title} در حال حاضر فعال نیست.", $bfxTitle);
+        $d['payment_blufox_error_paused'] = $bfx('خطا: توقف موقت', "⏳ ساخت فاکتور جدید {title} موقتاً متوقف است تا ارتباط با بانک پایدار شود. چند دقیقه دیگر دوباره تلاش کنید یا روش دیگری انتخاب کنید.", $bfxTitle);
+        $d['payment_blufox_error_exhausted'] = $bfx('خطا: ظرفیت مبلغ یکتا', "❌ در حال حاضر امکان ساخت مبلغ یکتا برای این مبلغ وجود ندارد. چند دقیقه دیگر دوباره تلاش کنید یا روش دیگری انتخاب کنید.");
+        $d['payment_blufox_error_busy'] = $bfx('خطا: درخواست قبلی در حال پردازش', "⏳ درخواست قبلی شما در حال پردازش است. چند لحظه دیگر دوباره تلاش کنید.");
+        $d['payment_blufox_error_failed'] = $bfx('خطا: ساخت فاکتور ناموفق', "❌ ساخت فاکتور {title} ناموفق بود. لطفاً دوباره تلاش کنید.", $bfxTitle);
+        $d['payment_blufox_receipt_ask'] = $bfx('درخواست تصویر رسید', "🖼 تصویر رسید واریز فاکتور <code>{order_id}</code> را ارسال کنید.", $bfxOrder);
+        $d['payment_blufox_receipt_submitted'] = $bfx('رسید ثبت شد', "✅ رسید شما ثبت شد. پرداخت پس از تطبیق بانکی یا بررسی پشتیبانی تأیید می‌شود.");
+        $d['payment_blufox_gate_already_paid'] = $bfx('رسید: پرداخت قبلاً تأیید شده', "✅ این پرداخت قبلاً تأیید شده است.");
+        $d['payment_blufox_gate_verifying'] = $bfx('رسید: واریز در حال تأیید', "🔎 واریز شما شناسایی شده است؛ نیازی به ارسال رسید نیست.");
+        $d['payment_blufox_gate_submitted'] = $bfx('رسید: قبلاً ارسال شده', "⏳ رسید این فاکتور قبلاً ارسال شده و در انتظار بررسی است.");
+        $d['payment_blufox_gate_closed'] = $bfx('رسید: فاکتور فعال نیست', "❌ این فاکتور دیگر فعال نیست و امکان ارسال رسید برای آن وجود ندارد.");
+        $d['payment_blufox_gate_expired'] = $bfx('رسید: مهلت تمام شده', "⏳ مهلت این فاکتور به پایان رسیده است و امکان ارسال رسید وجود ندارد.");
+        $d['payment_blufox_gate_disabled'] = $bfx('رسید: ارسال رسید غیرفعال', "🤖 ارسال رسید برای این روش پرداخت غیرفعال است؛ واریز شما به‌صورت خودکار بررسی می‌شود.");
+        $d['payment_blufox_gate_too_early'] = $bfx('رسید: هنوز زمان آن نرسیده', "⏳ ارسال رسید از ساعت {receipt_after} (حدود {minutes} دقیقه دیگر) امکان‌پذیر است.", ['receipt_after' => 'ساعت امکان ارسال رسید', 'minutes' => 'دقیقه باقی‌مانده']);
+        $d['payment_blufox_btn_check'] = $bfx('دکمه: بررسی وضعیت پرداخت', "🔄 بررسی وضعیت پرداخت");
+        $d['payment_blufox_btn_receipt'] = $bfx('دکمه: ارسال رسید', "📤 ارسال رسید");
+        $d['payment_blufox_btn_receipt_later'] = $bfx('دکمه: ارسال رسید (پیش از زمان مجاز)', "📤 ارسال رسید (از ساعت {receipt_after})", ['receipt_after' => 'ساعت امکان ارسال رسید']);
+        $d['payment_blufox_btn_cancel'] = $bfx('دکمه: لغو فاکتور', "❌ لغو فاکتور");
+        $d['payment_blufox_btn_cancel_confirm'] = $bfx('دکمه: تأیید لغو', "✅ بله، فاکتور لغو شود");
+        $d['payment_blufox_btn_cancel_back'] = $bfx('دکمه: بازگشت از لغو', "🔙 بازگشت");
+        $d['payment_blufox_btn_copy_amount'] = $bfx('دکمه: کپی مبلغ به ریال', "کپی مبلغ به ریال");
+        $d['payment_blufox_btn_copy_card'] = $bfx('دکمه: کپی شماره کارت', "کپی شماره کارت");
+
+        $d['payment_forapp_pending_exists'] = self::def('msg_pay_forapp', 'وجود پرداخت ناتمام',"شما یک پرداخت ناتمام دارید. برای ایجاد پرداخت جدید، ابتدا پرداخت قبلی را تکمیل یا لغو کنید.");
+        $d['payment_forapp_auto_verification'] = self::def('msg_pay_forapp', 'راهنمای پرداخت با تأیید خودکار', "🔐 <b>تأیید خودکار واریز فعال است</b>\n\n💰 مبلغ سفارش/شارژ: {principal} تومان\n🏷 کارمزد شناسایی: {fee} تومان\n✅ مبلغ دقیق قابل واریز: <b>{payable} تومان</b>\n🔢 معادل ریالی: {payable_rial} ریال\n\n⚠️ دقیقاً همین مبلغ را یکجا واریز کنید؛ مبلغ کمتر، بیشتر یا چند واریز جداگانه به‌صورت خودکار تأیید نمی‌شود.\nℹ️ کارمزد شناسایی جزو شارژ کیف پول یا مبلغ سفارش نیست و بازگردانده نمی‌شود.\n⏳ مهلت پرداخت تا ساعت <b>{expires_at}</b>\n🤖 پس از واریز، پرداخت به‌صورت خودکار بررسی و تأیید می‌شود.\n📤 اگر تا ساعت {receipt_after} تأیید نشد، می‌توانید رسید را ارسال کنید.", [
             'principal' => 'مبلغ اصلی سفارش یا شارژ (تومان)',
             'fee' => 'کارمزد شناسایی (تومان)',
             'payable' => 'مبلغ دقیق قابل واریز (تومان)',
@@ -166,8 +298,35 @@ final class MessageTemplates
         $d['payment_rialit_status_canceled'] = self::def('msg_pay_gateways', 'ریالیت: وضعیت لغو', "❌ پرداخت در ریالیت لغو شده است");
         $d['payment_rialit_status_recovering_link'] = self::def('msg_pay_gateways', 'ریالیت: بازیابی لینک', "⏳ در حال بازیابی لینک پرداخت");
         $d['payment_tetraminator_processing'] = self::def('msg_pay_gateways', 'تترامیناتور: درخواست در حال پردازش', "⏳ درخواست پرداخت شما در حال پردازش است؛ کمی بعد دوباره تلاش کنید.");
+        $d['payment_gateway_invoice_busy'] = self::def('msg_pay_gateways', 'فاکتور پرداخت در حال بررسی', "⏳ درخواست پرداخت در حال بررسی است. لطفاً چند لحظه بعد دوباره تلاش کنید.");
+        $d['payment_gateway_invoice_lookup_failed'] = self::def('msg_pay_gateways', 'خطا در بررسی فاکتور پرداخت', "⏳ بررسی فاکتور پرداخت موقتاً ممکن نیست. چند لحظه بعد روی «تلاش مجدد» بزنید.");
+        $d['payment_gateway_invoice_resume_bot'] = self::def('msg_pay_gateways', 'ادامه فاکتور فعال در ربات', "⏳ برای ادامه، فاکتور قبلی را در همین گفتگو باز کنید.\nکد پیگیری <code>{order_id}</code>", ['order_id' => 'کد پیگیری']);
+        $d['payment_gateway_invoice_resume_miniapp'] = self::def('msg_pay_gateways', 'ادامه فاکتور فعال در مینی‌اپ', "⏳ برای ادامه، فاکتور قبلی را در مینی‌اپ باز کنید.\nکد پیگیری <code>{order_id}</code>", ['order_id' => 'کد پیگیری']);
+        $d['payment_gateway_invoice_resume_link'] = self::def('msg_pay_gateways', 'ادامه فاکتور فعال با لینک پرداخت', "⏳ یک فاکتور فعال دارید. برای ادامه روی «ادامه پرداخت» بزنید.\nکد پیگیری <code>{order_id}</code>", ['order_id' => 'کد پیگیری']);
+        $d['payment_btn_gateway_invoice_retry'] = self::def('msg_btn_payment', 'دکمه فاکتور: تلاش مجدد', "🔄 تلاش مجدد");
+        $d['payment_btn_gateway_invoice_continue'] = self::def('msg_btn_payment', 'دکمه فاکتور: ادامه پرداخت', "💳 ادامه پرداخت");
+        $d['payment_open_notice'] = self::def('msg_pay_gateways', 'فاکتور باز', "⏳ <b>یک فاکتور باز در {gateway} دارید</b>\n\n💰 مبلغ: {amount} تومان\n🛒 کد پیگیری: <code>{order_id}</code>", ['gateway' => 'درگاه', 'amount' => 'مبلغ', 'order_id' => 'کد پیگیری']);
+        $d['payment_open_choice'] = self::def('msg_pay_gateways', 'انتخاب برای فاکتور باز', 'برای ادامه، یکی از گزینه‌های فاکتور باز را انتخاب کنید.');
+        $d['payment_open_status'] = self::def('msg_pay_gateways', 'وضعیت فاکتور', "وضعیت فاکتور: {status}", ['status' => 'وضعیت']);
+        $d['payment_open_cancel_new'] = self::def('msg_btn_payment', 'لغو و فاکتور جدید', 'لغو و دریافت فاکتور جدید');
+        $d['payment_open_cancel_only'] = self::def('msg_btn_payment', 'لغو فاکتور باز', 'لغو فاکتور');
+        $d['payment_open_status_btn'] = self::def('msg_btn_payment', 'بررسی وضعیت فاکتور', 'بررسی وضعیت پرداخت');
+        $d['payment_open_replacement'] = self::def('msg_btn_payment', 'ادامه درخواست جدید', 'ادامه درخواست پرداخت جدید');
+        $d['payment_open_confirm_local'] = self::def('msg_pay_gateways', 'تأیید بستن پرداخت', 'این تلاش پرداخت در فاکسیما بسته می‌شود. اگر پرداخت کرده‌اید، بازگردید و وضعیت پرداخت را بررسی کنید.');
+        $d['payment_open_confirm_deposit'] = self::def('msg_pay_gateways', 'تأیید لغو واریز', 'اگر مبلغ را واریز کرده‌اید، بازگردید و وضعیت پرداخت را بررسی کنید یا رسید را از مسیر همان فاکتور ارسال کنید. این اقدام درخواست پرداخت را در فاکسیما می‌بندد.');
+        $d['payment_open_confirm_provider_deposit'] = self::def('msg_pay_gateways', 'تأیید لغو در درگاه', 'درخواست لغو به درگاه ارسال می‌شود. اگر مبلغ را واریز کرده‌اید، بازگردید و وضعیت یا رسید همین فاکتور را بررسی کنید.');
+        $d['payment_open_finalized'] = self::def('msg_pay_gateways', 'فاکتور نهایی شده', 'این فاکتور قبلاً نهایی شده است. وضعیت پرداخت را بررسی کنید.');
+        $d['payment_open_not_found'] = self::def('msg_pay_gateways', 'فاکتور پیدا نشد', 'فاکتور پیدا نشد.');
+        $d['payment_open_cancel_review'] = self::def('msg_pay_gateways', 'پرداخت در حال بررسی', 'پرداخت یا رسید در حال بررسی است. وضعیت این فاکتور را پیگیری کنید.');
+        $d['payment_open_cancel_unavailable'] = self::def('msg_pay_gateways', 'لغو در دسترس نیست', 'لغو این فاکتور در وضعیت فعلی در دسترس نیست. وضعیت پرداخت را بررسی کنید.');
+        $d['payment_open_cancel_busy'] = self::def('msg_pay_gateways', 'لغو در حال انجام', 'درخواست لغو در حال بررسی است.');
+        $d['payment_open_cancel_failed'] = self::def('msg_pay_gateways', 'نتیجه نامشخص لغو', 'لغو فاکتور تأیید نشد. وضعیت پرداخت را بررسی کنید.');
+        $d['payment_open_local_closed'] = self::def('msg_pay_gateways', 'پرداخت محلی بسته شد', 'تلاش پرداخت در فاکسیما بسته شد.');
+        $d['payment_open_card_handoff'] = self::def('msg_pay_card', 'پرداخت کارت‌به‌کارت در گفت‌وگو', 'برای ادامه پرداخت کارت‌به‌کارت، گفت‌وگو را باز کنید.');
         $d['payment_tetraminator_active_invoice_blocked'] = self::def('msg_pay_gateways', 'تترامیناتور: وجود فاکتور فعال', "شما یک فاکتور پرداخت فعال در تترامیناتور دارید. برای ایجاد پرداخت جدید، ابتدا پرداخت قبلی را تکمیل یا از آن انصراف دهید.\n\nانصراف فقط در سیستم ما ثبت می‌شود و لینک قبلی را در تترامیناتور باطل نمی‌کند.");
         $d['payment_tetraminator_active_invoice_unverifiable'] = self::def('msg_pay_gateways', 'تترامیناتور: وضعیت فاکتور فعال قابل بررسی نیست', "وضعیت فاکتور فعال تترامیناتور شما هنوز قابل بررسی نیست. چند لحظه بعد با دکمه «بررسی وضعیت» دوباره تلاش کنید؛ تا آن زمان پرداخت جدید ایجاد نمی‌شود.");
+        $d['payment_tetraminator_active_invoice_lookup_failed'] = self::def('msg_pay_gateways', 'تترامیناتور: بررسی فاکتورهای فعال ناموفق بود', "فعلاً امکان بررسی فاکتورهای فعال تترامیناتور وجود ندارد. چند لحظه بعد روی «بررسی وضعیت» بزنید.");
+        $d['payment_tetraminator_active_invoice_cleared'] = self::def('msg_pay_gateways', 'تترامیناتور: فاکتور فعالی وجود ندارد', "فاکتور فعالی در تترامیناتور ندارید. اگر هنوز نیاز به پرداخت دارید، از فهرست روش‌های پرداخت دوباره انتخاب کنید.");
         $d['payment_tetraminator_gateway_disabled'] =self::def('msg_pay_gateways', 'تترامیناتور: درگاه غیرفعال', "❌ درگاه تترامیناتور در حال حاضر غیرفعال است.");
         $d['payment_tetraminator_cancel_confirm'] = self::def('msg_pay_gateways', 'تترامیناتور: تأیید انصراف', "از این پرداخت انصراف می‌دهید؟ پس از انصراف می‌توانید پرداخت جدید بسازید. این کار لینک قبلی تترامیناتور را باطل نمی‌کند؛ اگر پرداخت قبلی بعداً تأیید شود، مبلغ سفارش به کیف پول اضافه می‌شود و سفارش قبلی اجرا نمی‌شود.");
         $d['payment_tetraminator_choose_new_method'] = self::def('msg_pay_gateways', 'تترامیناتور: انتخاب روش پرداخت جدید', "💳 روش پرداخت جدید را انتخاب کنید:");
@@ -204,10 +363,22 @@ final class MessageTemplates
         $d['service_renewal_failed_refund_failed'] = self::def('msg_pay_refund', 'تمدید: ناموفق؛ بازگشت ناموفق', "❌ تمدید سرویس با خطا مواجه شد و بازگشت وجه نیز انجام نشد؛ لطفاً با پشتیبانی در ارتباط باشید.");
         $d['service_renewal_cashback_gift'] = self::def('msg_pay_refund', 'هدیهٔ بازگشت وجه تمدید', "تبریک 🎉\n📌 به عنوان هدیه تمدید مبلغ {amount} تومان حساب شما شارژ گردید", $amount);
         $d['wallet_transfer_canceled'] = self::def('msg_pay_refund', 'انتقال موجودی لغو شد', "❌ انتقال موجودی لغو شد.");
+        $rxRecoveryOrder = ['order_id' => 'کد سفارش'];
+        $d['payment_recovery_purchase_pending'] = self::def('msg_pay_recovery', 'خرید: پرداخت تأیید شد، تحویل در حال پیگیری', "✅ پرداخت شما تأیید شد. تحویل سرویس در حال پیگیری است و نیازی به پرداخت دوباره نیست.\n\n🛒 کد سفارش: <code>{order_id}</code>", $rxRecoveryOrder);
+        $d['payment_recovery_renewal_pending'] = self::def('msg_pay_recovery', 'تمدید: پرداخت تأیید شد، تمدید در حال بررسی', "✅ پرداخت شما تأیید شد. وضعیت تمدید سرویس در حال بررسی است و نیازی به پرداخت دوباره نیست.\n\n🛒 کد سفارش: <code>{order_id}</code>", $rxRecoveryOrder);
+        $d['payment_recovery_extension_pending'] = self::def('msg_pay_recovery', 'حجم یا زمان اضافه: پرداخت تأیید شد، اعمال در حال پیگیری', "✅ پرداخت شما تأیید شد. اعمال تغییر روی سرویس در حال پیگیری است و نیازی به پرداخت دوباره نیست.\n\n🛒 کد سفارش: <code>{order_id}</code>", $rxRecoveryOrder);
+        $d['payment_recovery_topup_pending'] = self::def('msg_pay_recovery', 'شارژ کیف پول: پرداخت تأیید شد، شارژ در حال پیگیری', "✅ پرداخت شما تأیید شد. شارژ کیف پول در حال پیگیری است و نیازی به پرداخت دوباره نیست.\n\n🛒 کد سفارش: <code>{order_id}</code>", $rxRecoveryOrder);
+        $d['payment_recovery_manual_review'] = self::def('msg_pay_recovery', 'ارجاع سفارش به پشتیبانی', "🔎 سفارش <code>{order_id}</code> برای بررسی به پشتیبانی ارجاع شد. نتیجه را از همین‌جا به شما اطلاع می‌دهیم.", $rxRecoveryOrder);
+        $d['payment_recovery_refunded_wallet'] = self::def('msg_pay_recovery', 'سفارش تکمیل نشد؛ وجه به کیف پول برگشت', "↩️ سفارش <code>{order_id}</code> تکمیل نشد. مبلغ {amount} تومان به کیف پول شما برگشت داده شد.", $rxRecoveryOrder + ['amount' => 'مبلغ به تومان']);
 
         $d['service_select_category'] = self::def('msg_service_buy', 'انتخاب دسته‌بندی', "📌 دسته بندی خود را انتخاب نمایید!");
         $d['service_provisioning_progress'] = self::def('msg_service_buy', 'در حال ساخت سرویس', "♻️ در حال ساختن سرویس شما...");
         $d['service_provision_result_unknown'] = self::def('msg_service_buy', 'نتیجهٔ ساخت سرویس نامشخص', "⏳ نتیجه ساخت اشتراک هنوز مشخص نیست و برای پشتیبانی ثبت شد. تا تعیین نتیجه دوباره خرید نکنید.");
+        $d['service_wallet_purchase_pending'] = self::def('msg_service_buy', 'خرید کیف پول در حال پیگیری', "⏳ وضعیت سفارش <code>{invoice}</code> در حال بررسی است. برای تلاش دوباره پولی از کیف پول کم نمی‌شود. اگر به پیگیری نیاز دارید، همین کد را به پشتیبانی بدهید.", ['invoice' => 'کد پیگیری سفارش']);
+        $d['service_wallet_purchase_uncertain'] = self::def('msg_service_buy', 'نتیجهٔ ساخت در خرید کیف پول نامشخص', "⏳ مبلغ از کیف پول شما کسر شده است. در حال بررسی هستیم که اشتراک شما ساخته شده است یا نه.\n\nکد پیگیری سفارش: <code>{invoice}</code>", ['invoice' => 'کد پیگیری سفارش']);
+        $d['service_wallet_purchase_ready'] = self::def('msg_service_buy', 'خرید کیف پول تکمیل شده', "✅ سفارش <code>{invoice}</code> تکمیل شده است. اشتراک را در بخش سرویس‌های من ببینید.", ['invoice' => 'کد پیگیری سفارش']);
+        $d['service_wallet_purchase_closed'] = self::def('msg_service_buy', 'خرید کیف پول بسته شده', "اشتراک سفارش <code>{invoice}</code> ساخته نشد. هر مبلغی که بابت این سفارش کسر شده بود به کیف پول برگشت. می‌توانید دوباره خرید کنید.", ['invoice' => 'کد پیگیری سفارش']);
+        $d['service_wallet_purchase_recorded'] = self::def('msg_service_buy', 'سفارش قبلی کیف پول', "این درخواست قبلاً با کد پیگیری <code>{invoice}</code> ثبت شده است.", ['invoice' => 'کد پیگیری سفارش']);
         $d['service_bulk_provision_result_unknown'] = self::def('msg_service_buy', 'نتیجهٔ ساخت در خرید انبوه نامشخص', "⏳ نتیجه ساخت این مورد از خرید انبوه نامشخص است و برای پشتیبانی ثبت شد. هزینه این مورد کسر نشد؛ تا تعیین نتیجه دوباره خرید نکنید.");
         $d['service_stock_empty_choose_another'] = self::def('msg_service_buy', 'اتمام موجودی انبار ملی', "❌ وضعیت نت ملی فعال است اما موجودی انبار برای این محصول تمام شده است. لطفاً محصول دیگری انتخاب کنید یا با پشتیبانی ارتباط بگیرید.");
         $d['service_bulk_stock_empty_not_charged'] = self::def('msg_service_buy', 'اتمام موجودی در خرید انبوه', "❌ وضعیت نت ملی فعال است اما موجودی انبار برای این محصول تمام شده است. خرید انجام نشد و مبلغی از کیف پول کسر نشد.");
@@ -496,6 +667,15 @@ final class MessageTemplates
         $d['payment_btn_crypto_paid_submit'] = self::def('msg_btn_payment', 'دکمه کریپتو: پرداخت کردم و ارسال هش', "✅ پرداخت کردم | ارسال هش (TXID) 🧾");
         $d['payment_btn_crypto_copy_memo'] = self::def('msg_btn_payment', 'دکمه کریپتو: کپی ممو', "🏷 کپی ممو");
         $d['payment_btn_crypto_invoice_back'] = self::def('msg_btn_payment', 'دکمه کریپتو: بازگشت و لغو فاکتور', "🔙 بازگشت (لغو فاکتور)");
+        $d['payment_btn_crypto_invoice_cancel'] = self::def('msg_btn_payment', 'دکمه کریپتو: لغو فاکتور', "لغو فاکتور");
+        $d['payment_btn_crypto_check_status'] = self::def('msg_btn_payment', 'دکمه کریپتو: بررسی وضعیت پرداخت', "🔄 بررسی وضعیت پرداخت");
+        $d['payment_crypto_invoice_detect'] = self::def('msg_pay_crypto', 'فاکتور کریپتو: تشخیص خودکار واریز', "💎 <b>فاکتور پرداخت کریپتو</b>\n\n🛒 کد فاکتور: <code>{order_id}</code>\n💎 ارز: <b>{currency}</b>  •  🌐 شبکه: <b>{network}</b>\n💸 مبلغ قابل پرداخت: {amount_irt} تومان\n\n🪙 <b>مبلغ دقیقی که باید ارسال کنید:</b>\n<code>{amount}</code>\n(معادل {amount_irt} تومان)\n\n📥 <b>آدرس کیف پول مقصد:</b>\n<blockquote>{wallet}</blockquote>\n\n{memo_block}❗️ <b>دقیقاً همین مقدار (با تمام ارقام اعشار)</b> را ارسال کنید؛ پرداخت شما با همین مبلغ شناسایی می‌شود.\n⏰ مدت اعتبار: حدود {expire_min} دقیقه.\n\nبعد از پرداخت نیازی به ارسال هش نیست. ربات واریز را به‌صورت خودکار شناسایی می‌کند؛ برای بررسی فوری روی دکمه «🔄 بررسی وضعیت پرداخت» بزنید.", $cryptoInvoiceVars);
+        $d['payment_crypto_hash_paid'] = self::def('msg_pay_crypto', 'ثبت هش: پرداخت تایید شد', "✅ <b>تراکنش شما روی شبکه تایید شد و پرداخت ثبت گردید.</b>\n\n🛒 کد فاکتور: <code>{order_id}</code>\n🔗 هش: <code>{hash}</code>", ['order_id' => 'کد فاکتور', 'hash' => 'هش تراکنش']);
+        $d['payment_crypto_hash_pending'] = self::def('msg_pay_crypto', 'ثبت هش: در انتظار تایید شبکه', "⏳ <b>هش ثبت شد و در حال بررسی روی شبکه است.</b>\n\nدر صورت در دسترس نبودن شبکه یا تایید نشدن تراکنش، ربات خودکار دوباره بررسی می‌کند و نتیجه را اعلام می‌کند.\n\n🛒 کد فاکتور: <code>{order_id}</code>\n🔗 هش: <code>{hash}</code>", ['order_id' => 'کد فاکتور', 'hash' => 'هش تراکنش']);
+        $d['payment_crypto_hash_review'] = self::def('msg_pay_crypto', 'ثبت هش: در انتظار بررسی ادمین', "🕵️ <b>در انتظار بررسی ادمین</b>\n\nتراکنش شما روی شبکه تایید شده اما با بیش از یک فاکتور هم‌مبلغ مطابقت دارد؛ بنابراین ادمین باید آن را بررسی کند. نتیجه از همین چت اعلام می‌شود.\n\n🛒 کد فاکتور: <code>{order_id}</code>\n🔗 هش: <code>{hash}</code>", ['order_id' => 'کد فاکتور', 'hash' => 'هش تراکنش']);
+        $d['payment_crypto_hash_rejected'] = self::def('msg_pay_crypto', 'ثبت هش: تایید نشد', "❌ <b>تراکنش تایید نشد.</b>\n\n📝 {reason}\n\nفاکتور شما همچنان فعال است و می‌توانید هش تراکنش صحیح را دوباره ارسال کنید.\n🛒 کد فاکتور: <code>{order_id}</code>", ['reason' => 'دلیل', 'order_id' => 'کد فاکتور']);
+        $d['payment_crypto_status_waiting'] = self::def('msg_pay_crypto', 'بررسی وضعیت: هنوز واریزی دیده نشده', "⏳ هنوز واریز تاییدشده‌ای برای این فاکتور دیده نشد. چند لحظه بعد دوباره بررسی کنید.\n\n🛒 کد فاکتور: <code>{order_id}</code>", ['order_id' => 'کد فاکتور']);
+        $d['payment_crypto_status_throttled'] = self::def('msg_pay_crypto', 'بررسی وضعیت: محدودیت تکرار', "⏱ بررسی اخیراً انجام شده است. لطفاً {seconds} ثانیه دیگر دوباره تلاش کنید.", ['seconds' => 'ثانیه باقی‌مانده']);
         $gwVars = ['tracking_code' => 'کد پیگیری', 'amount' => 'مبلغ تراکنش به تومان'];
         $d['payment_invoice_created_tronado'] = self::def('msg_pay_invoice', 'ترونادو: پیام ایجاد تراکنش', "✅ تراکنش شما ایجاد شد\n\n🛒 کد پیگیری:  <code>{tracking_code}</code>\n💲 مبلغ تراکنش به تومان  : <code>{amount}</code>\n\n💢 لطفا به این نکات قبل از پرداخت توجه کنید 👇\n\n🔹 تراکنش تا ۳۰ دقیقه اعتبار و پس از آن در صورت پرداخت تایید نخواهد شد .\n❌ پس از تراکنش 15 تا یک ساعت زمان میبرد تا تراکنش تایید شود\n\n✅ در صورت مشکل میتوانید با پشتیبانی در ارتباط باشید", $gwVars);
         $d['payment_invoice_created_variza'] = self::def('msg_pay_invoice', 'واریزا: پیام ایجاد تراکنش', "✅ تراکنش شما ایجاد شد\n\n🛒 کد پیگیری:  <code>{tracking_code}</code>\n💲 مبلغ تراکنش به تومان  : <code>{amount}</code>\n\n💢 لطفا به این نکات قبل از پرداخت توجه کنید 👇\n\n🔹 تراکنش تا ۳۰ دقیقه اعتبار و پس از آن در صورت پرداخت تایید نخواهد شد .\n\n✅ در صورت مشکل میتوانید با پشتیبانی در ارتباط باشید", $gwVars);
@@ -570,6 +750,7 @@ final class MessageTemplates
         $d['onboarding_verify_pending'] = self::def('msg_onboarding', 'حساب احراز هویت نشده', "⚠️ حساب شما احراز هویت نشده است پیام  شما  به ادمین ارسال شده\n    در صورت پیگیری  سریع تر می توانید به آیدی زیر پیام دهید\n    @{support}", ['support' => 'آیدی پشتیبانی (بدون @)']);
         $d['onboarding_miniapp_not_configured'] = self::def('msg_onboarding', 'آدرس مینی‌اپ تنظیم نشده', "آدرس مینی‌اپ تنظیم نشده است. لطفاً با پشتیبانی تماس بگیرید.");
         $d['onboarding_miniapp_open_hint'] = self::def('msg_onboarding', 'راهنمای ورود به مینی‌اپ', "برای ورود به مینی‌اپ، دکمهٔ زیر را بزنید.");
+        $d['dyn_custom_link_open'] = self::def('msg_onboarding', 'راهنمای باز کردن لینک دکمهٔ سفارشی', '👇 برای باز کردن لینک روی دکمه زیر بزنید.');
         $d['onboarding_payment_already_confirmed_alert'] = self::def('msg_onboarding', 'هشدار: پرداخت قبلاً تأیید شده', "✅ این پرداخت قبلاً تأیید شده است.");
         $d['onboarding_channel_check_failed_alert'] = self::def('msg_onboarding', 'هشدار: خطا در بررسی عضویت کانال', "⚠️ بررسی عضویت شما در کانال در حال حاضر با خطا مواجه شد؛ لطفاً چند لحظه دیگر دوباره تلاش کنید.");
 
@@ -583,25 +764,54 @@ final class MessageTemplates
         $d['service_custom_volume_invalid'] = self::def('msg_service_buy', 'حجم دلخواه نامعتبر', "❌ حجم نامعتبر است.\n🔔 حداقل حجم {min} گیگابایت و حداکثر {max} گیگابایت می باشد", ['min' => 'حداقل حجم (گیگابایت)', 'max' => 'حداکثر حجم (گیگابایت)']);
         $d['service_custom_volume_prompt_bulk'] = self::def('msg_service_buy', 'درخواست حجم دلخواه (خرید انبوه)', "🔋 لطفا مقدار حجم سرویس مورد نظر را وارد کنید ( برحسب گیگابایت ) :\n📌 تعرفه هر گیگ :  {price}\n🔔 حداقل حجم 1 گیگابایت و حداکثر 1000 گیگابایت می باشد.", ['price' => 'قیمت هر گیگ به تومان']);
         $d['service_custom_duration_prompt'] = self::def('msg_service_buy', 'درخواست مدت دلخواه', "⌛️ زمان سرویس خود را انتخاب نمایید\n📌 تعرفه هر روز  : {price}  تومان\n⚠️ حداقل زمان {min} روز  و حداکثر {max} روز  می توانید تهیه کنید", ['price' => 'تعرفهٔ هر روز به تومان', 'min' => 'حداقل روز', 'max' => 'حداکثر روز']);
+        $d['custom_menu_title'] = self::def('msg_service_buy', 'منوی سفارشی: متن منو', '🧩 یکی از گزینه‌های زیر را انتخاب کنید:');
+        $d['custom_menu_unavailable'] = self::def('msg_service_buy', 'منوی سفارشی: در دسترس نیست', '❌ این بخش در حال حاضر در دسترس نیست.');
+        $d['custom_buy_title'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: متن صفحه انتخاب', '🛒 نوع سرویس، زمان و حجم مورد نظرت رو انتخاب کن:');
+        $d['custom_buy_unavailable'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: سرویسی در دسترس نیست', '❌ در حال حاضر سرویس دلخواهی برای خرید در دسترس نیست.');
+        $d['custom_buy_changed'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: استعلام جدید', '⚠️ استعلام قبلی معتبر نیست. انتخاب و مبلغ فعلی را بررسی و دوباره تأیید کنید.');
+        $d['custom_buy_retry_quote'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: تلاش دوباره برای استعلام', 'استعلام قیمت انجام نشد؛ تلاش دوباره');
+        $d['custom_buy_btn_panels'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: عنوان نوع سرویس', '⚡ نوع سرویس');
+        $d['custom_buy_btn_days_title'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: عنوان زمان', '⏳ زمان (روز) • هر روز {price} تومان', ['price' => 'قیمت هر روز به تومان']);
+        $d['custom_buy_btn_days_title_tariff'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: عنوان زمان (تعرفهٔ مدت‌دار)', '⏳ زمان (روز)');
+        $d['custom_buy_btn_gb_title'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: عنوان حجم', '📊 حجم (گیگ) • هر گیگ {price} تومان', ['price' => 'قیمت هر گیگ به تومان']);
+        $d['custom_buy_btn_day'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: دکمهٔ روز', '{value} روز', ['value' => 'تعداد روز']);
+        $d['custom_buy_btn_day_unlimited'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: گزینهٔ زمان نامحدود', 'زمان نامحدود');
+        $d['custom_buy_unlimited_unavailable'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: زمان نامحدود در دسترس نیست', 'زمان نامحدود برای این پنل در دسترس نیست. لطفاً خرید را دوباره آغاز کنید.');
+        $d['custom_buy_btn_gb'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: دکمهٔ حجم', '{value} گیگ', ['value' => 'مقدار حجم']);
+        $d['custom_buy_btn_days_selected'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: روز انتخاب‌شده', '✅ روز انتخاب شده: {value}', ['value' => 'تعداد روز']);
+        $d['custom_buy_btn_days_selected_unlimited'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: زمان نامحدود انتخاب‌شده', '✅ زمان انتخاب‌شده: نامحدود');
+        $d['custom_buy_btn_gb_selected'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: حجم انتخاب‌شده', '✅ گیگ انتخاب شده: {value}', ['value' => 'مقدار حجم']);
+        $d['custom_buy_btn_days_label'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: برچسب تنظیم روز', 'روز');
+        $d['custom_buy_btn_gb_label'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: برچسب تنظیم حجم', 'گیگ');
+        $d['custom_buy_btn_advanced_open'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: نمای پیشرفته', '••• نمای پیشرفته');
+        $d['custom_buy_btn_advanced_close'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: بستن نمای پیشرفته', '••• بستن نمای پیشرفته');
+        $d['custom_buy_btn_savings'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: سطر صرفه‌جویی', '{list} ← {final} (صرفه‌جویی {savings})', ['list' => 'مبلغ پیش از تخفیف', 'final' => 'مبلغ قابل پرداخت', 'savings' => 'مبلغ صرفه‌جویی']);
+        $d['custom_buy_btn_balance'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: پرداخت از موجودی', '💰 استفاده از موجودی {price} تومان', ['price' => 'مبلغ قابل پرداخت']);
+        $d['custom_buy_btn_pay'] = self::def('msg_service_buy', 'خرید سرویس دلخواه: پرداخت', '💳 پرداخت {price} تومان', ['price' => 'مبلغ قابل پرداخت']);
 
         $d['service_extra_traffic_ask'] = self::def('msg_service_renew', 'حجم اضافه: درخواست مقدار', " ⭕️ مقدار حجمی که میخواهید خریداری کنید را ارسال کنید.\n❌ مبلغ را به انگلیسی ارسال نمایید.\n        ⚠️ هر گیگ  حجم اضافه {price} تومان  است.", ['price' => 'قیمت هر گیگ حجم اضافه']);
-        $d['service_extra_traffic_invoice'] = self::def('msg_service_renew', 'حجم اضافه: فاکتور', "📜 فاکتور خرید حجم اضافه برای شما ایجاد شد.\n\n📌 تعرفه هر گیگابایت حجم اضافه : {price} تومان\n🔋 حجم اضافه درخواستی : {amount} گیگابایت\n💰 مبلغ فاکتور شما : {total} تومان\n\n✅ جهت پرداخت و اضافه شدن حجم، روی دکمه زیر کلیک کنید", ['price' => 'تعرفه هر گیگ', 'amount' => 'حجم درخواستی', 'total' => 'مبلغ فاکتور']);
+        $d['service_extra_traffic_invoice'] = self::def('msg_service_renew', 'حجم اضافه: فاکتور', "📜 فاکتور خرید حجم اضافه برای شما ایجاد شد.\n\n📌 تعرفه هر گیگابایت حجم اضافه : {price} تومان\n🔋 حجم اضافه درخواستی : {amount} گیگابایت\n💰 مبلغ فاکتور شما : {total} تومان\n🏷 مبلغ عادی <del>{base_price} تومان</del> · 🔥 تخفیف ویژه {discount_percent}٪\n\n✅ جهت پرداخت و اضافه شدن حجم، روی دکمه زیر کلیک کنید", ['price' => 'تعرفه هر گیگ', 'amount' => 'حجم درخواستی', 'total' => 'مبلغ قابل پرداخت', 'base_price' => 'مبلغ عادی پیش از تخفیف ویژه (سطر آن فقط با تخفیف ویژه نمایش داده می‌شود)', 'discount_percent' => 'درصد تخفیف ویژه']);
         $d['service_extra_traffic_discount_invoice'] = self::def('msg_service_renew', 'حجم اضافه: فاکتور با کد تخفیف', "🤩 کد تخفیف {label} روی فاکتور شما اعمال شد.\n\n💰 مبلغ قبل از تخفیف : {before} تومان\n💸 مبلغ قابل پرداخت : {after} تومان\n\n✅ جهت پرداخت و اضافه شدن حجم، روی دکمه زیر کلیک کنید", ['label' => 'عنوان کد تخفیف', 'before' => 'مبلغ قبل از تخفیف', 'after' => 'مبلغ قابل پرداخت']);
         $d['service_extra_traffic_success'] = self::def('msg_service_renew', 'حجم اضافه: موفقیت', "✅ افزایش حجم برای سرویس شما با موفقیت صورت گرفت\n\n▫️نام سرویس  : {username}\n▫️حجم اضافه : {amount} گیگ\n\n▫️مبلغ افزایش حجم : {total} تومان", ['username' => 'نام سرویس', 'amount' => 'حجم اضافه', 'total' => 'مبلغ']);
         $d['service_extra_time_ask'] = self::def('msg_service_renew', 'زمان اضافه: درخواست تعداد روز', "📆 تعداد روز اضافه مورد نظر را وارد کنید ( برحسب روز ) :\n\n📌 تعرفه هر روز:  {price}", ['price' => 'تعرفه هر روز']);
-        $d['service_extra_time_invoice'] = self::def('msg_service_renew', 'زمان اضافه: فاکتور', "📜 فاکتور خرید زمان اضافه برای شما ایجاد شد.\n\n📌 تعرفه هر روز زمان اضافه : {price} تومان\n📆 تعداد روز اضافه درخواستی : {days} روز\n💰 مبلغ فاکتور شما : {total} تومان\n\n✅ جهت پرداخت و اضافه شدن زمان، روی دکمه زیر کلیک کنید", ['price' => 'تعرفه هر روز', 'days' => 'تعداد روز', 'total' => 'مبلغ فاکتور']);
+        $d['service_extra_time_invoice'] = self::def('msg_service_renew', 'زمان اضافه: فاکتور', "📜 فاکتور خرید زمان اضافه برای شما ایجاد شد.\n\n📌 تعرفه هر روز زمان اضافه : {price} تومان\n📆 تعداد روز اضافه درخواستی : {days} روز\n💰 مبلغ فاکتور شما : {total} تومان\n🏷 مبلغ عادی <del>{base_price} تومان</del> · 🔥 تخفیف ویژه {discount_percent}٪\n\n✅ جهت پرداخت و اضافه شدن زمان، روی دکمه زیر کلیک کنید", ['price' => 'تعرفه هر روز', 'days' => 'تعداد روز', 'total' => 'مبلغ قابل پرداخت', 'base_price' => 'مبلغ عادی پیش از تخفیف ویژه (سطر آن فقط با تخفیف ویژه نمایش داده می‌شود)', 'discount_percent' => 'درصد تخفیف ویژه']);
         $d['service_extra_time_discount_invoice'] = self::def('msg_service_renew', 'زمان اضافه: فاکتور با کد تخفیف', "🤩 کد تخفیف {label} روی فاکتور شما اعمال شد.\n\n💰 مبلغ قبل از تخفیف : {before} تومان\n💸 مبلغ قابل پرداخت : {after} تومان\n\n✅ جهت پرداخت و اضافه شدن زمان، روی دکمه زیر کلیک کنید", ['label' => 'عنوان کد تخفیف', 'before' => 'مبلغ قبل از تخفیف', 'after' => 'مبلغ قابل پرداخت']);
         $d['service_extra_time_success'] = self::def('msg_service_renew', 'زمان اضافه: موفقیت', "✅ افزایش زمان برای سرویس شما با موفقیت صورت گرفت\n\n▫️نام سرویس : {username}\n▫️زمان اضافه : {days} روز\n\n▫️مبلغ افزایش زمان : {total} تومان", ['username' => 'نام سرویس', 'days' => 'روز اضافه', 'total' => 'مبلغ']);
 
         $d['service_custom_duration_invalid'] = self::def('msg_service_buy', 'مدت دلخواه نامعتبر', "❌ زمان ارسال شده نامعتبر است . زمان باید بین {min} روز تا {max} روز باشد", ['min' => 'حداقل روز', 'max' => 'حداکثر روز']);
         $renewVars = ['username' => 'نام کاربری سرویس', 'product' => 'نام محصول', 'price' => 'مبلغ تمدید', 'days' => 'مدت تمدید (روز)', 'volume' => 'حجم تمدید', 'note' => 'توضیحات محصول', 'balance' => 'موجودی کیف پول'];
-        $d['service_renewal_invoice_preview'] = self::def('msg_service_renew', 'پیش‌فاکتور تمدید (انتخاب محصول)', "📜 فاکتور تمدید شما برای نام کاربری {username} ایجاد شد.\n\n🛍 نام محصول :{product}\n💸 مبلغ تمدید : {price} تومان\n⏱ مدت زمان تمدید :{days} روز\n🔋 حجم تمدید :{volume}\n✍️ توضیحات : {note}\n💸 موجودی کیف پول : {balance}", $renewVars);
+        $d['service_renewal_invoice_preview'] = self::def('msg_service_renew', 'پیش‌فاکتور تمدید (انتخاب محصول)', "📜 فاکتور تمدید شما برای نام کاربری {username} ایجاد شد.\n\n🛍 نام محصول :{product}\n💸 مبلغ تمدید : {price} تومان\n🏷 مبلغ عادی <del>{base_price} تومان</del> · 🔥 تخفیف ویژه {discount_percent}٪\n⏱ مدت زمان تمدید :{days} روز\n🔋 حجم تمدید :{volume}\n✍️ توضیحات : {note}\n💸 موجودی کیف پول : {balance}", $renewVars + ['base_price' => 'مبلغ عادی پیش از تخفیف ویژه (سطر آن فقط با تخفیف ویژه نمایش داده می‌شود)', 'discount_percent' => 'درصد تخفیف ویژه']);
         $d['service_renewal_invoice_preview_alt'] = self::def('msg_service_renew', 'پیش‌فاکتور تمدید (تکرار سفارش)', "📜 فاکتور تمدید شما برای نام کاربری {username} ایجاد شد.\n\n🛍 نام محصول :{product}\n💸 مبلغ تمدید :{price}\n⏱ مدت زمان تمدید :{days} روز\n🔋 حجم تمدید :{volume} گیگ\n✍️ توضیحات : {note}\n💸 موجودی کیف پول : {balance}", $renewVars);
         $d['service_renewal_confirm_hint'] = self::def('msg_service_renew', 'راهنمای تأیید تمدید', "✅ برای تایید و تمدید سرویس روی دکمه زیر کلیک کنید");
-        $d['service_bulk_invoice_preview'] = self::def('msg_service_buy', 'پیش‌فاکتور خرید انبوه', "\n📇 پیش فاکتور شما:\n👤 نام کاربری: <code>{username}</code>\n🔐 نام سرویس: {product}\n📆 مدت اعتبار: {days} روز\n💶 قیمت: {price}  تومان\n👥 حجم اکانت: {volume} گیگ\n💵 موجودی کیف پول شما : {balance}\n⭕️تعداد کانفیگ : {count}\n\n💰 سفارش شما آماده پرداخت است.  ", ['username' => 'نام کاربری', 'product' => 'نام سرویس', 'days' => 'مدت اعتبار', 'price' => 'قیمت', 'volume' => 'حجم', 'balance' => 'موجودی کیف پول', 'count' => 'تعداد کانفیگ']);
+        $d['service_bulk_invoice_preview'] = self::def('msg_service_buy', 'پیش‌فاکتور خرید انبوه', "\n📇 پیش فاکتور شما:\n👤 نام کاربری: <code>{username}</code>\n🔐 نام سرویس: {product}\n📆 مدت اعتبار: {days} روز\n💶 قیمت: {price}  تومان\n👥 حجم اکانت: {volume} گیگ\n💵 موجودی کیف پول شما : {balance}\n⭕️تعداد کانفیگ : {count}\n\n🏷 مبلغ عادی <del>{base_price} تومان</del> · 🔥 تخفیف ویژه {discount_percent}٪\n💰 سفارش شما آماده پرداخت است.  ", ['username' => 'نام کاربری', 'product' => 'نام سرویس', 'days' => 'مدت اعتبار', 'price' => 'قیمت نهایی', 'volume' => 'حجم', 'balance' => 'موجودی کیف پول', 'count' => 'تعداد کانفیگ', 'base_price' => 'مبلغ عادی پیش از تخفیف ویژه (سطر آن فقط با تخفیف ویژه نمایش داده می‌شود)', 'discount_percent' => 'درصد تخفیف ویژه']);
         $d['service_discount_invoice_preview'] = self::def('msg_service_buy', 'پیش‌فاکتور با کد تخفیف', "\n📇 پیش فاکتور شما:\n👤 نام کاربری: <code>{username}</code>\n🔐 نام سرویس: {product}\n📆 مدت اعتبار: {days} روز\n💶 قیمت اصلی : <del>{price_main} تومان</del>\n💶 قیمت با تخفیف: {price_discounted}  تومان\n👥 حجم اکانت: {volume} گیگ\n💵 موجودی کیف پول شما : {balance}\n\n        💰 سفارش شما آماده پرداخت است.  ", ['username' => 'نام کاربری', 'product' => 'نام سرویس', 'days' => 'مدت اعتبار', 'price_main' => 'قیمت اصلی', 'price_discounted' => 'قیمت با تخفیف', 'volume' => 'حجم', 'balance' => 'موجودی کیف پول']);
         $d['service_preview_line_user_count'] = self::def('msg_service_buy', 'پیش‌فاکتور: سطر تعداد کاربر', "👥 تعداد کاربر: {count}", ['count' => 'تعداد کاربر']);
         $d['service_preview_line_device_limit'] = self::def('msg_service_buy', 'پیش‌فاکتور: سطر محدودیت دستگاه', "🔒 محدودیت دستگاه: {count} دستگاه", ['count' => 'تعداد دستگاه']);
+        $d['service_preview_product_discount'] = self::def('msg_service_buy', 'پیش‌فاکتور: تخفیف درصدی محصول', "🏷 قیمت پایه: <del>{base} تومان</del>\n🔥 تخفیف ویژه: {percent}٪\n💰 قیمت نهایی: {final} تومان", ['base' => 'قیمت پایه', 'percent' => 'درصد تخفیف', 'final' => 'قیمت نهایی']);
+        $d['service_preview_data_discount_note'] = self::def('msg_service_buy', 'پیش‌فاکتور: مبنا و صرفه‌جویی تخفیف حجمی', 'مبنای تخفیف فقط هزینهٔ حجم است. صرفه‌جویی: {savings} تومان', ['savings' => 'مبلغ صرفه‌جویی']);
+        $d['service_plan_discount_heading'] = self::def('msg_service_buy', 'انتخاب پلن: عنوان فهرست پلن‌های تخفیف‌دار', "🔥 پیشنهادهای این صفحه");
+        $d['service_plan_discount_item'] = self::def('msg_service_buy', 'انتخاب پلن: سطر هر پلن تخفیف‌دار', "• {product_name} — {discount_percent}٪ تخفیف", ['product_name' => 'نام پلن', 'discount_percent' => 'درصد تخفیف']);
+        $d['service_product_discount_beats_code'] = self::def('msg_service_buy', 'تخفیف درصدی محصول بهتر از کد تخفیف', "ℹ️ کد تخفیف قیمتی کمتر از تخفیف ویژه {percent}٪ این محصول ایجاد نمی‌کند؛ کد تخفیف استفاده نشد و فقط تخفیف ویژه اعمال می‌شود.", ['percent' => 'درصد تخفیف']);
 
         $d['payment_card_manual_credited_full'] = self::def('msg_pay_card', 'تأیید دستی ادمین: کل مبلغ شارژ شد', "💎 کاربر عزیز، پرداخت کارت‌به‌کارت شما با کد پیگیری <code>{order_id}</code> بررسی شد و کل مبلغ دریافتی یعنی {amount} تومان به کیف پول شما اضافه گردید.\nℹ️ این یک تصمیم دستی ادمین است و کارمزد شناسایی از مبلغ واریز کسر نشده است.", ['order_id' => 'کد پیگیری', 'amount' => 'مبلغ به تومان']);
         $d['service_extra_traffic_failed_refunded'] = self::def('msg_pay_refund', 'حجم اضافه ناموفق؛ وجه بازگشت', "💎  کاربر عزیز بدلیل انجام نشدن خرید حجم اضافه مبلغ {amount} تومان به کیف پول شما اضافه گردید.", ['amount' => 'مبلغ به تومان']);
@@ -610,6 +820,92 @@ final class MessageTemplates
         $d['service_config_list_failed'] = self::def('msg_service_manage', 'نمایش لیست کانفیگ‌ها ناموفق', "❌ نمایش لیست کانفیگ‌ها ناموفق بود. لطفاً دوباره تلاش کنید.");
         $d['service_files_incomplete_contact_support'] = self::def('msg_service_manage', 'ارسال فایل‌های سرویس ناقص ماند', "⚠️ ارسال همه فایل‌های سرویس کامل نشد. برای پیگیری با پشتیبانی تماس بگیرید.");
         $d['service_files_pending_retry'] = self::def('msg_service_manage', 'ارسال فایل سرویس در انتظار تأیید', "⚠️ ارسال فایل سرویس هنوز تأیید نشده است. برای دریافت لینک اشتراک یا فایل‌های موجود به صفحه سرویس مراجعه کنید.");
+
+        $d['dyn_ck_title'] = self::def('msg_checkout', 'عنوان صفحهٔ پرداخت سفارش', "🧾 <b>پرداخت سفارش</b>");
+        $d['dyn_ck_final_price'] = self::def('msg_checkout', 'برچسب: قیمت نهایی', "قیمت نهایی");
+        $d['dyn_ck_recorded_balance'] = self::def('msg_checkout', 'برچسب: موجودی کیف پول', "موجودی کیف پول");
+        $d['dyn_ck_available'] = self::def('msg_checkout', 'برچسب: موجودی قابل استفاده', "موجودی قابل استفاده");
+        $d['dyn_ck_choose'] = self::def('msg_checkout', 'پرسش استفاده از کیف پول', "آیا می‌خواهید از موجودی کیف پول در این پرداخت استفاده کنید؟");
+        $d['dyn_ck_btn_use_wallet'] = self::def('msg_checkout', 'دکمه: استفاده از کیف پول', "💼 استفاده از کیف پول");
+        $d['dyn_ck_btn_no_wallet'] = self::def('msg_checkout', 'دکمه: پرداخت بدون کیف پول', "💳 پرداخت بدون کیف پول");
+        $d['dyn_ck_btn_cancel'] = self::def('msg_checkout', 'دکمه: لغو خرید', "❌ لغو خرید");
+        $d['dyn_ck_btn_confirm'] = self::def('msg_checkout', 'دکمه: تایید و ادامه', "✅ تایید و ادامه");
+        $d['dyn_ck_btn_change'] = self::def('msg_checkout', 'دکمه: تغییر انتخاب', "↩️ تغییر انتخاب");
+        $d['payment_checkout_choice_body'] = self::def('msg_checkout', 'متن کامل صفحهٔ انتخاب کیف پول (جایگزین چیدمان پیش‌فرض)', "{title}\n\n💰 {label_final_price}: <b>{final_price}</b> تومان\n💎 {label_recorded_balance}: {recorded_balance} تومان\n✅ {label_available}: {available_balance} تومان\n\n{choose}", [
+            'title' => 'عنوان صفحه (کلید dyn_ck_title)',
+            'label_final_price' => 'برچسب قیمت نهایی (کلید dyn_ck_final_price)',
+            'label_recorded_balance' => 'برچسب موجودی کیف پول (کلید dyn_ck_recorded_balance)',
+            'label_available' => 'برچسب موجودی قابل استفاده (کلید dyn_ck_available)',
+            'final_price' => 'قیمت نهایی (تومان)',
+            'recorded_balance' => 'موجودی کیف پول (تومان)',
+            'available_balance' => 'موجودی قابل استفاده (تومان)',
+            'choose' => 'پرسش استفاده از کیف پول (کلید dyn_ck_choose)',
+        ]);
+        $d['dyn_ck_summary_title'] = self::def('msg_checkout', 'عنوان خلاصهٔ پرداخت', "🧾 <b>خلاصه پرداخت</b>");
+        $d['dyn_ck_wallet_part'] = self::def('msg_checkout', 'برچسب: سهم کیف پول', "سهم کیف پول");
+        $d['dyn_ck_external_part'] = self::def('msg_checkout', 'برچسب: مبلغ پرداخت خارجی', "مبلغ پرداخت خارجی");
+        $d['dyn_ck_wallet_note'] = self::def('msg_checkout', 'توضیح: استفاده از کیف پول', "سهم کیف پول تا زمان تأیید پرداخت کسر نمی‌شود و موجودی شما تا آن زمان قابل استفاده است. اگر هنگام تأیید پرداخت موجودی کافی نباشد، مبلغ پرداخت‌شده به کیف پول شما اضافه می‌شود.");
+        $d['dyn_ck_no_wallet_note'] = self::def('msg_checkout', 'توضیح: پرداخت بدون کیف پول', "کل مبلغ از طریق روش پرداخت انتخابی دریافت می‌شود و موجودی کیف پول شما تغییری نمی‌کند.");
+        $d['payment_checkout_summary_body'] = self::def('msg_checkout', 'متن کامل خلاصهٔ پرداخت (جایگزین چیدمان پیش‌فرض)', "{summary_title}\n\n💰 {label_final_price}: <b>{final_price}</b> تومان\n💼 {label_wallet_part}: <b>{wallet_amount}</b> تومان\n💳 {label_external_part}: <b>{external_amount}</b> تومان\n\n{note}", [
+            'summary_title' => 'عنوان خلاصه (کلید dyn_ck_summary_title)',
+            'label_final_price' => 'برچسب قیمت نهایی (کلید dyn_ck_final_price)',
+            'label_wallet_part' => 'برچسب سهم کیف پول (کلید dyn_ck_wallet_part)',
+            'label_external_part' => 'برچسب مبلغ پرداخت خارجی (کلید dyn_ck_external_part)',
+            'final_price' => 'قیمت نهایی (تومان)',
+            'wallet_amount' => 'سهم کیف پول (تومان؛ در حالت بدون کیف پول ۰)',
+            'external_amount' => 'مبلغ پرداخت خارجی (تومان)',
+            'note' => 'توضیح مربوط به انتخاب کاربر (کلیدهای dyn_ck_wallet_note و dyn_ck_no_wallet_note)',
+        ]);
+        $d['dyn_ck_failed'] = self::def('msg_checkout', 'خطا در آماده‌سازی پرداخت', "❌ خطایی در آماده‌سازی پرداخت رخ داد. لطفاً مراحل را دوباره انجام دهید.");
+        $d['dyn_ck_not_found'] = self::def('msg_checkout', 'سفارش دیگر معتبر نیست', "❌ این سفارش دیگر معتبر نیست. لطفاً مراحل را از ابتدا انجام دهید.");
+        $d['dyn_ck_cancelled'] = self::def('msg_checkout', 'خرید لغو شد', "❌ خرید لغو شد و مبلغی از کیف پول شما کسر نشد.");
+        $d['dyn_ck_cancel_blocked'] = self::def('msg_checkout', 'لغو سفارش در حال پردازش ممکن نیست', "⏳ این سفارش در حال پردازش است و لغو آن ممکن نیست.");
+        $d['dyn_ck_refresh'] = self::def('msg_checkout', 'هشدار تغییر موجودی', "⚠️ موجودی شما تغییر کرده است. لطفاً دوباره انتخاب کنید.");
+        $d['dyn_ck_discount_capacity'] = self::def('msg_checkout', 'کد تخفیف: ظرفیت تمام شده', "❌ ظرفیت استفاده از این کد تخفیف به پایان رسیده است.");
+        $d['dyn_ck_discount_per_user_limit'] = self::def('msg_checkout', 'کد تخفیف: سقف استفادهٔ کاربر', "❌ سقف استفاده شما از این کد تخفیف پر شده است.");
+        $d['dyn_ck_discount_expired'] = self::def('msg_checkout', 'کد تخفیف: منقضی', "❌ زمان کد تخفیف به پایان رسیده است.");
+        $d['dyn_ck_discount_unavailable'] = self::def('msg_checkout', 'کد تخفیف: غیرفعال یا حذف‌شده', "❌ این کد تخفیف دیگر قابل استفاده نیست.");
+
+        $d['payment_card_two_cards'] = self::def('msg_pay_card', 'پیام نمایش دو کارت (حالت مستقیم)', "💳 <b>کارت اول</b>\n🔢 <code>{card_number}</code>\n👤 {card_holder}\n\n💳 <b>کارت دوم</b>\n🔢 <code>{card_number_2}</code>\n👤 {card_holder_2}\n\n💰 مبلغ: {price} تومان", [
+            'card_number' => 'شماره کارت اول',
+            'card_holder' => 'نام صاحب کارت اول',
+            'card_number_2' => 'شماره کارت دوم',
+            'card_holder_2' => 'نام صاحب کارت دوم',
+            'price' => 'مبلغ قابل واریز به تومان',
+        ]);
+        $d['payment_card_btn_copy_card_first'] = self::def('msg_pay_card', 'برچسب دکمهٔ کپی کارت اول', "کپی کارت اول");
+        $d['payment_card_btn_copy_card_second'] = self::def('msg_pay_card', 'برچسب دکمهٔ کپی کارت دوم', "کپی کارت دوم");
+        $d['payment_card_btn_new_card'] = self::def('msg_pay_card', 'برچسب دکمهٔ پرداخت با کارت جدید', "📷 پرداخت با کارت جدید");
+        $d['payment_card_verify_active_alert'] = self::def('msg_pay_card', 'هشدار فعال بودن احراز هویت کارت', "🔒 احراز هویت کارت‌به‌کارت فعال است");
+        $d['payment_card_creation_busy'] = self::def('msg_pay_card', 'ثبت پرداخت در حال انجام است', "⏳ درخواست پرداخت شما در حال ثبت است. لطفاً پیام پرداخت را بررسی کنید و در صورت نیاز کمی بعد دوباره تلاش کنید.");
+        $d['payment_forapp_unique_amount_exhausted'] = self::def('msg_pay_forapp', 'ظرفیت مبلغ یکتا تمام شده', "❌ در حال حاضر امکان ساخت مبلغ یکتا برای این مبلغ وجود ندارد. لطفاً چند دقیقه دیگر دوباره تلاش کنید یا روش پرداخت دیگری انتخاب کنید.");
+        $d['payment_forapp_btn_cancel_payment'] = self::def('msg_pay_forapp', 'برچسب دکمهٔ لغو پرداخت', "❌ لغو پرداخت");
+        $d['payment_forapp_btn_resume_previous'] = self::def('msg_pay_forapp', 'برچسب دکمهٔ ادامه پرداخت قبلی', "▶️ ادامه پرداخت قبلی");
+        $d['payment_forapp_btn_cancel_previous'] = self::def('msg_pay_forapp', 'برچسب دکمهٔ لغو پرداخت قبلی', "❌ لغو پرداخت قبلی");
+        $d['payment_forapp_pending_notice'] = self::def('msg_pay_forapp', 'اعلان پرداخت ناتمام همراه با جزئیات', "⚠️ {message}\n\n🛒 کد پیگیری: <code>{order_id}</code>\n💰 مبلغ سفارش/شارژ: {principal} تومان\n✅ مبلغ دقیق قابل واریز: {payable} تومان\n⏳ مهلت پرداخت: تا ساعت {expires_at}\n📌 وضعیت: {status}", [
+            'message' => 'متن کلید «وجود پرداخت ناتمام»',
+            'order_id' => 'کد پیگیری پرداخت',
+            'principal' => 'مبلغ اصلی سفارش یا شارژ (تومان)',
+            'payable' => 'مبلغ دقیق قابل واریز (تومان)',
+            'expires_at' => 'ساعت پایان مهلت پرداخت',
+            'status' => 'وضعیت پرداخت',
+        ]);
+        $d['payment_forapp_cancel_not_active'] = self::def('msg_pay_forapp', 'لغو: پرداخت دیگر فعال نیست', "این پرداخت دیگر فعال نیست. اکنون می‌توانید پرداخت جدید ایجاد کنید.");
+        $d['payment_forapp_cancel_not_cancellable'] = self::def('msg_pay_forapp', 'لغو: پرداخت قابل لغو نیست', "این پرداخت قابل لغو نیست؛ واریز یا رسید آن در حال بررسی است.");
+        $d['payment_forapp_cancel_unavailable'] = self::def('msg_pay_forapp', 'لغو: در دسترس نیست', "لغو پرداخت در حال حاضر ممکن نیست.");
+        $d['payment_forapp_cancel_failed'] = self::def('msg_pay_forapp', 'لغو: انجام نشد', "لغو پرداخت انجام نشد؛ ممکن است واریز یا رسید آن در حال بررسی باشد.");
+        $d['payment_forapp_cancel_done'] = self::def('msg_pay_forapp', 'لغو: انجام شد (اعلان کوتاه)', "✅ پرداخت قبلی لغو شد. اکنون می‌توانید پرداخت جدید ایجاد کنید.");
+        $d['payment_forapp_cancelled_notice'] = self::def('msg_pay_forapp', 'پیام پس از لغو پرداخت', "❌ این پرداخت لغو شد و دیگر قابل واریز نیست.\n🛒 کد پیگیری: <code>{order_id}</code>\n\nاکنون می‌توانید پرداخت جدیدی ایجاد کنید.", ['order_id' => 'کد پیگیری پرداخت']);
+        $d['payment_forapp_resume_unavailable_alert'] = self::def('msg_pay_forapp', 'هشدار: پرداخت دیگر قابل ادامه نیست', "این پرداخت دیگر قابل ادامه نیست.");
+        $d['payment_forapp_gate_already_paid'] = self::def('msg_pay_forapp', 'رسید: پرداخت قبلاً تأیید شده', "✅ این پرداخت قبلاً تأیید شده است.");
+        $d['payment_forapp_gate_verifying'] = self::def('msg_pay_forapp', 'رسید: واریز در حال تأیید است', "🔎 واریز شما شناسایی شده و در حال تأیید است؛ نیازی به ارسال رسید نیست.");
+        $d['payment_forapp_gate_closed'] = self::def('msg_pay_forapp', 'رسید: پرداخت فعال نیست', "❌ این پرداخت دیگر فعال نیست و امکان ارسال رسید برای آن وجود ندارد.");
+        $d['payment_forapp_gate_expired'] = self::def('msg_pay_forapp', 'رسید: مهلت پرداخت تمام شده', "⏳ مهلت این پرداخت به پایان رسیده است و امکان ارسال رسید وجود ندارد.");
+        $d['payment_forapp_gate_disabled'] = self::def('msg_pay_forapp', 'رسید: ارسال رسید غیرفعال است', "🤖 ارسال رسید برای این روش پرداخت غیرفعال است؛ واریز شما به‌صورت خودکار بررسی می‌شود.");
+        $d['payment_forapp_gate_too_early'] = self::def('msg_pay_forapp', 'رسید: هنوز زمان ارسال نرسیده', "⏳ تأیید خودکار واریز در حال انجام است. ارسال رسید از ساعت {receipt_after} (حدود {minutes} دقیقه دیگر) امکان‌پذیر است.", [
+            'receipt_after' => 'ساعت امکان ارسال رسید',
+            'minutes' => 'دقیقه‌های باقی‌مانده تا امکان ارسال رسید',
+        ]);
 
         self::$definitions = $d;
         return $d;

@@ -1,15 +1,15 @@
 # Faoxima product — source provenance & GPL notes
 
 - Upstream: https://github.com/Mmd-Amir/Faoxima (GPL-3.0, see `src/LICENSE`)
-- Pinned version: tag `v1.3.6` == commit
-  `57d3a74eb61192f68f0279355149e96fc93c0a54` (2026-11-27).
-  The `version` file inside the repo still says `1.3.5` (upstream oversight);
+- Pinned version: tag `v1.4.1` == commit
+  `0112fa681ae652a00e27a4e124f13f0c04b5849e`.
+  The `version` file inside the repo still says `1.4.0` (upstream oversight);
   the pin is by commit hash, not by that file.
-- Image tag: `botsaz/faoxima:1.3.6-57d3a74` (never `latest` in production).
+- Image tag: `botsaz/faoxima:1.4.1-0112fa6` (never `latest` in production).
 
 ## What is vendored
 
-`src/` is a byte-identical copy of commit `57d3a74` **except**:
+`src/` is a byte-identical copy of commit `0112fa6` **except**:
 
 | Excluded | Why |
 |---|---|

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Endpoints;
 
+use Faoxima\Telegram\Support\QrTemplate;
 use Throwable;
 
 /**
@@ -13,6 +14,18 @@ use Throwable;
  */
 final class Qr
 {
+    public static function backgroundPath(string $projectRoot): ?string
+    {
+        foreach (['/custom.jpg', '/images.jpeg', '/images.jpg', '/custom.jpeg'] as $name) {
+            $path = $projectRoot . $name;
+            if (is_file($path) && is_readable($path) && (int) @filesize($path) > 0 && @getimagesize($path) !== false) {
+                return $path;
+            }
+        }
+
+        return null;
+    }
+
     public static function handle(
         $bBoost,
         &$c,
@@ -28,7 +41,8 @@ final class Qr
         $tintB,
         $tintG,
         $tintR,
-        &$url
+        &$url,
+        ?string $backgroundPath
     ) {
         if (!class_exists('\\Endroid\\QrCode\\Builder\\Builder')) {
         
@@ -72,22 +86,18 @@ final class Qr
             }
         
         
-            $disableBg  = isset($_GET['bg']) && $_GET['bg'] === '0';
-            if (!$disableBg) {
-                $projectRoot = dirname((dirname(__DIR__, 3) . '/api'));
-                $bgCandidates = [
-                    $projectRoot . '/custom.jpg',
-                    $projectRoot . '/images.jpeg',
-                    $projectRoot . '/images.jpg',
-                    $projectRoot . '/custom.jpeg',
-                ];
-                $bgPath = null;
-                foreach ($bgCandidates as $cand) {
-                    if (is_file($cand) && is_readable($cand) && (int) @filesize($cand) > 0 && @getimagesize($cand) !== false) { $bgPath = $cand; break; }
-                }
-                if ($bgPath !== null) {
+            if ($backgroundPath !== null) {
+                if (QrTemplate::matches($backgroundPath)) {
+                    $template = @imagecreatefromstring((string) @file_get_contents($backgroundPath));
+                    if ($template !== false) {
+                        QrTemplate::paint($template, $result);
+                        header('Content-Type: image/png');
+                        imagepng($template);
+                        exit;
+                    }
+                } else {
                     $qrImg = @imagecreatefromstring($qrBinary);
-                    $bgImg = @imagecreatefromstring((string) @file_get_contents($bgPath));
+                    $bgImg = @imagecreatefromstring((string) @file_get_contents($backgroundPath));
                     if ($qrImg !== false && $bgImg !== false) {
                         $bgW = imagesx($bgImg); $bgH = imagesy($bgImg);
                         $qrW = imagesx($qrImg); $qrH = imagesy($qrImg);
@@ -109,7 +119,7 @@ final class Qr
                                 $targetQr, $targetQr,
                                 $qrW, $qrH
                             );
-                            imagedestroy($qrImg);
+                            $qrImg = null;
                             $qrImg = $resized;
                             $qrW = $qrH = $targetQr;
                         }
@@ -175,7 +185,7 @@ final class Qr
                             $oTint   = imagecolorallocate($overlay, $tintR, $tintG, $tintB);
                             imagefill($overlay, 0, 0, $oTint);
                             imagecopymerge($glass, $overlay, 0, 0, 0, 0, $boxClipW, $boxClipH, $opacity);
-                            imagedestroy($overlay);
+                            $overlay = null;
         
         
                             if ($needInnerLine) {
@@ -210,12 +220,12 @@ final class Qr
         
         
                             imagecopy($bgImg, $glass, $boxClipX, $boxClipY, 0, 0, $boxClipW, $boxClipH);
-                            imagedestroy($glass);
+                            $glass = null;
                         } else {
                             $whiteBox = imagecolorallocate($bgImg, 255, 255, 255);
                             imagefilledrectangle($bgImg, $boxX, $boxY, $boxX + $boxSize, $boxY + $boxSize, $whiteBox);
                         }
-                        if ($bgBackup !== false) { imagedestroy($bgBackup); }
+                        if ($bgBackup !== false) { $bgBackup = null; }
         
                         $x = (int) (($bgW - $qrW) / 2);
                         $y = (int) (($bgH - $qrH) / 2);
@@ -224,16 +234,16 @@ final class Qr
                         ob_start();
                         imagepng($bgImg);
                         $merged = ob_get_clean();
-                        imagedestroy($qrImg);
-                        imagedestroy($bgImg);
+                        $qrImg = null;
+                        $bgImg = null;
                         if ($merged !== false && $merged !== '') {
                             header('Content-Type: image/png');
                             echo $merged;
                             exit;
                         }
                     }
-                    if ($qrImg) imagedestroy($qrImg);
-                    if ($bgImg) imagedestroy($bgImg);
+                    if ($qrImg) $qrImg = null;
+                    if ($bgImg) $bgImg = null;
                 }
             }
         

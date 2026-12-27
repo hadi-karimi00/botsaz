@@ -87,6 +87,7 @@ final class TrialProvisioning
             }
             if ($user['step'] != "createusertest" && strpos((string) $datain, 'locationtest_') !== 0) {
                 \Faoxima\Telegram\Media\SectionMedia::rx_section_media_enter('test', $from_id, $datain, $message_id, ['usertestbtn']);
+                \Faoxima\Telegram\Media\SectionMedia::rx_section_banner_enter('test', $from_id, $datain, $message_id, null, null, 'html', ['usertestbtn']);
             }
             $location = $marzban_list_get['code_panel'];
             $_rx_usernameKb = (\Faoxima\Telegram\Support\FeatureFunctionsHelpers::rxPurchaseUsernameUsesRandomSuffix($marzban_list_get['MethodUsername'])) ? $usernamePromptKb : $backuser;
@@ -95,6 +96,7 @@ final class TrialProvisioning
                     \Faoxima\Telegram\Navigation\Steps::step('createusertest', $from_id);
                     \Faoxima\Core\Database\Db::update("user", "Processing_value_one", $location, "id", $from_id);
                     sendmessage($from_id, $textbotlang['users']['selectusername'], $_rx_usernameKb, 'html');
+                    \Faoxima\Telegram\Feedback\Reactions::accepted();
                     return;
                 }
             }
@@ -204,19 +206,26 @@ final class TrialProvisioning
             $textcreatuser = str_replace('{day}', $usertest_day, $textcreatuser);
             $textcreatuser = preg_replace('/\{volume\}[ \t\x{200c}]*(?:گیگابایت|گیگ|GB|مگابایت|مگ|MB)?/iu', $usertest_volume, $textcreatuser);
             $textcreatuser = \Faoxima\Core\Database\Db::applyConnectionPlaceholders($textcreatuser, $output_config_link, $config);
-            $rxTestDelivered = true;
+            $rxTestDeliveryResult = null;
             try {
-                \Faoxima\Services\Delivery\ServiceDelivery::sendMessageService($marzban_list_get, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $usertestinfo, $textcreatuser, $randomString);
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::TEST_DELIVERED, $from_id, $randomString);
+                \Faoxima\Services\Delivery\ServiceDelivery::sendMessageService($marzban_list_get, $dataoutput['configs'], $output_config_link, $dataoutput['username'], $usertestinfo, $textcreatuser, $randomString, deliveryResult: $rxTestDeliveryResult);
             } catch (Throwable $rxTestErr) {
-                $rxTestDelivered = false;
                 error_log('[usertest] delivery failed: ' . $rxTestErr->getMessage());
             }
+            $rxTestDelivered = !empty($rxTestDeliveryResult['ok']);
             \Faoxima\Services\TestAccounts\TestAccountPolicy::rx_test_mark_delivery($rxTestReservation, $rxTestDelivered);
             if (!$rxTestDelivered) {
                 sendmessage($from_id, $datatextbot['dyn_testaccount_delivery_failed_saved'] ?? "⚠️ اکانت تست ساخته شد اما ارسال جزئیات آن ناموفق بود. اطلاعات سرویس در بخش «سرویس‌های من» در دسترس است.", null, 'HTML');
             }
+            if (($rxTestProvision['file_queued'] ?? null) === false) {
+                sendmessage($from_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_files_incomplete_contact_support'), null, 'HTML');
+            }
             sendmessage($from_id, $textbotlang['users']['selectoption'], $keyboard, 'HTML');
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+            if ($rxTestDelivered) {
+                \Faoxima\Telegram\Feedback\Reactions::accepted();
+            }
             if ($marzban_list_get['MethodUsername'] == "متن دلخواه + عدد ترتیبی" || $marzban_list_get['MethodUsername'] == "نام کاربری + عدد به ترتیب" || $marzban_list_get['MethodUsername'] == "آیدی عددی+عدد ترتیبی" || $marzban_list_get['MethodUsername'] == "متن دلخواه نماینده + عدد ترتیبی") {
                 $value = intval($user['number_username']) + 1;
                 \Faoxima\Core\Database\Db::update("user", "number_username", $value, "id", $from_id);

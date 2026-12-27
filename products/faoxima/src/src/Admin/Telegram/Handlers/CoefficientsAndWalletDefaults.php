@@ -2,6 +2,10 @@
 
 namespace Faoxima\Admin\Telegram\Handlers;
 
+use Faoxima\Admin\Keyboard\AdminBuildersHelpers;
+use Faoxima\Payments\Gateways\CustomGateway\Activation;
+use Faoxima\Payments\Gateways\CustomGateway\Store;
+
 /**
  * Handler stage. Inherited by value: $adminAction, $adminExecution, $backadmin, $dataget, $from_id, $message_id, $shopkeyboard, $textbotlang, $update, $user.
  * Inherited or exported by reference: $text, $value, $valuenew.
@@ -29,137 +33,6 @@ final class CoefficientsAndWalletDefaults
         }
 
         switch ($adminAction) {
-        case 1:
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            $textnode = "📌 ضریب مصرف نودتان را ارسال نمایید.";
-            Editmessagetext($from_id, $message_id, $textnode, $backinfoss);
-            \Faoxima\Telegram\Navigation\Steps::step("getusage_coefficient", $from_id);
-            break;
-        case 2:
-            if (!isset($update['message']) && empty($text)) { return; }
-            $config = array(
-                'usage_coefficient' => $text
-            );
-            $rxNodeResult = \Faoxima\Services\Panels\Drivers\Marzban::Modifyuser_node($user['Processing_value'], $user['Processing_value_one'], $config);
-            if (is_array($rxNodeResult) && !empty($rxNodeResult['error'])) {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ " . \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($rxNodeResult['error']), null, 'HTML');
-                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-                return;
-            }
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "✅ ضریب مصرف نود با موفقیت ذخیره گردید.", $backinfoss, 'HTML');
-            \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-            break;
-        case 3:
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            $textnode = "📌 نام نودتان را ارسال نمانیید.";
-            Editmessagetext($from_id, $message_id, $textnode, $backinfoss);
-            \Faoxima\Telegram\Navigation\Steps::step("getnamenode", $from_id);
-            break;
-        case 4:
-            if (!isset($update['message']) && empty($text)) { return; }
-            $config = array(
-                'name' => $text
-            );
-            $rxNodeResult = \Faoxima\Services\Panels\Drivers\Marzban::Modifyuser_node($user['Processing_value'], $user['Processing_value_one'], $config);
-            if (is_array($rxNodeResult) && !empty($rxNodeResult['error'])) {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ " . \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($rxNodeResult['error']), null, 'HTML');
-                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-                return;
-            }
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "✅  نام نود با موفقیت ذخیره گردید.", $backinfoss, 'HTML');
-            \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-            break;
-        case 5:
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            $textnode = "📌 آیپی نود را ارسال نمانیید.";
-            Editmessagetext($from_id, $message_id, $textnode, $backinfoss);
-            \Faoxima\Telegram\Navigation\Steps::step("getipnodeset", $from_id);
-            break;
-        case 6:
-            if (!isset($update['message']) && empty($text)) { return; }
-            $config = array(
-                'address' => $text
-            );
-            $rxNodeResult = \Faoxima\Services\Panels\Drivers\Marzban::Modifyuser_node($user['Processing_value'], $user['Processing_value_one'], $config);
-            if (is_array($rxNodeResult) && !empty($rxNodeResult['error'])) {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ " . \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($rxNodeResult['error']), null, 'HTML');
-                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-                return;
-            }
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "✅  آدرس نود با موفقیت ذخیره گردید.", $backinfoss, 'HTML');
-            \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-            break;
-        case 7:
-            $rxNodeResult = \Faoxima\Services\Panels\Drivers\Marzban::reconnect_node($user['Processing_value'], $user['Processing_value_one']);
-            if (is_array($rxNodeResult) && !empty($rxNodeResult['error'])) {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ " . \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($rxNodeResult['error']), null, 'HTML');
-                return;
-            }
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "node_" . $user['Processing_value_one']],
-                    ]
-                ]
-            ]);
-            $textnode = "✅ اتصال مجدد نود انجام گردید.";
-            Editmessagetext($from_id, $message_id, $textnode, $backinfoss);
-            break;
-        case 8:
-            $rxNodeResult = \Faoxima\Services\Panels\Drivers\Marzban::removenode($user['Processing_value'], $user['Processing_value_one']);
-            if (is_array($rxNodeResult) && !empty($rxNodeResult['error'])) {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ " . \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($rxNodeResult['error']), null, 'HTML');
-                return;
-            }
-            $backinfoss = json_encode([
-                'inline_keyboard' => [
-                    [
-                        ['text' => "🔙 بازگشت به نود ", 'callback_data' => "bakcnode"],
-                    ]
-                ]
-            ]);
-            $textnode = "✅ نود با موفقیت حذف گردید";
-            Editmessagetext($from_id, $message_id, $textnode, $backinfoss);
-            break;
         case 9:
             \Faoxima\Telegram\Navigation\Steps::step('admin_nav_finance', $from_id);
             $Bot_Status = \Faoxima\Admin\Keyboard\AdminBuildersHelpers::buildPaymentGatewayKeyboard($textbotlang);
@@ -328,6 +201,13 @@ final class CoefficientsAndWalletDefaults
                     $valuenew = "onabangateway";
                 }
                 \Faoxima\Core\Database\Db::update("PaySetting", "ValuePay", $valuenew, "NamePay", "statusabangateway");
+            } elseif ($type == "residesh") {
+                if ($value == "onresidesh") {
+                    $valuenew = "offresidesh";
+                } else {
+                    $valuenew = "onresidesh";
+                }
+                \Faoxima\Core\Database\Db::update("PaySetting", "ValuePay", $valuenew, "NamePay", "statusresidesh");
             } elseif ($type == "blupal") {
                 if ($value == "onblupal") {
                     $valuenew = "offblupal";
@@ -342,14 +222,77 @@ final class CoefficientsAndWalletDefaults
                     $valuenew = "onatlaspay";
                 }
                 \Faoxima\Core\Database\Db::update("PaySetting", "ValuePay", $valuenew, "NamePay", "statusatlaspay");
+            } elseif ($type == "blufox") {
+                $valuenew = $value == "onblufox" ? "offblufox" : "onblufox";
+                if (!\Faoxima\Payments\Gateways\Blufox\Settings::setEnabled(null, $valuenew === "onblufox")) {
+                    $error = $valuenew === "offblufox"
+                        ? 'غیرفعال‌سازی بلو فاکس ذخیره نشد. دوباره تلاش کنید.'
+                        : 'فعال‌سازی بلو فاکس انجام نشد. وضعیت حساب دریافت و ذخیرهٔ تنظیمات را بررسی کنید.';
+                    \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ " . $error, null, 'HTML');
+                }
             }
-            $Bot_Status = \Faoxima\Admin\Keyboard\AdminBuildersHelpers::buildPaymentGatewayKeyboard($textbotlang);
+            $Bot_Status = \Faoxima\Admin\Keyboard\AdminBuildersHelpers::buildPaymentGatewayKeyboard($textbotlang, \Faoxima\Admin\Keyboard\AdminBuildersHelpers::currentPaymentGatewayPage($update));
             Editmessagetext($from_id, $message_id, "📌 از لیست زیر میتوانید درگاه ها را مدیریت کنید.
 
 ⚠️ تیم فاکسیما هیچ تضمینی برای درگاه ها نخواهد داشت و استفاده  و تمامی مسئولیت ها به عهده شما می باشد", $Bot_Status);
             break;
+        case 16:
+            $Bot_Status = \Faoxima\Admin\Keyboard\AdminBuildersHelpers::buildPaymentGatewayKeyboard($textbotlang, (int) $dataget[1]);
+            Editmessagetext($from_id, $message_id, "📌 از لیست زیر میتوانید درگاه ها را مدیریت کنید.
+
+⚠️ تیم فاکسیما هیچ تضمینی برای درگاه ها نخواهد داشت و استفاده  و تمامی مسئولیت ها به عهده شما می باشد", $Bot_Status);
+            break;
+        case 17:
+            global $pdo;
+            if ($pdo instanceof \PDO) {
+                self::changeCustomGatewayStatus($pdo, $dataget, $from_id, $message_id, $textbotlang, $update);
+            }
+            break;
         }
 
         return true;
+    }
+
+    private static function changeCustomGatewayStatus(\PDO $pdo, array $match, $chatId, $messageId, array $language, $update): void
+    {
+        $id = (int) $match[1];
+        $action = $match[2];
+        $page = $action === 'enable' && isset($match[4]) ? (int) $match[4] : AdminBuildersHelpers::currentPaymentGatewayPage($update);
+        $notice = 'وضعیت یا تنظیمات درگاه تغییر کرده است. دوباره از فهرست انتخاب کنید.';
+
+        try {
+            $gateway = Store::gateway($pdo, $id);
+            if ($gateway === null) {
+                $notice = 'درگاه پیدا نشد.';
+            } elseif ($action === 'off' && $gateway['status'] === 'enabled') {
+                if (Store::setStatus($pdo, $id, 'disabled', $gateway)) {
+                    $notice = 'درگاه خاموش شد. پرداخت‌های قبلی همچنان قابل پیگیری هستند.';
+                }
+            } elseif ($action === 'on' && $gateway['status'] !== 'enabled') {
+                $version = (int) $gateway['config_version'];
+                $buttons = ['inline_keyboard' => [[
+                    ['text' => '✅ تأیید فعال‌سازی', 'callback_data' => "cpg_status_{$id}_enable_{$version}_{$page}"],
+                    ['text' => 'بازگشت', 'callback_data' => 'paygwnext_' . $page],
+                ]]];
+                $name = htmlspecialchars((string) $gateway['display_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                Editmessagetext($chatId, $messageId, "فعال‌سازی <b>{$name}</b>\n\n" . Activation::confirmation($gateway), json_encode($buttons));
+                return;
+            } elseif ($action === 'enable' && $gateway['status'] !== 'enabled'
+                && isset($match[4]) && (int) $match[3] === (int) $gateway['config_version']) {
+                $problems = Activation::problems($pdo, $gateway);
+                if ($problems !== []) {
+                    $notice = implode("\n", $problems);
+                } elseif (Store::setStatus($pdo, $id, 'enabled', $gateway)) {
+                    $notice = 'درگاه روشن شد.';
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('[custom-payment-gateway] Telegram status: ' . get_class($e));
+            $notice = 'بررسی یا تغییر وضعیت درگاه انجام نشد. دوباره تلاش کنید.';
+        }
+
+        $keyboard = AdminBuildersHelpers::buildPaymentGatewayKeyboard($language, $page);
+        $text = htmlspecialchars($notice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\n\n📌 از لیست زیر می‌توانید درگاه‌ها را مدیریت کنید.";
+        Editmessagetext($chatId, $messageId, $text, $keyboard);
     }
 }

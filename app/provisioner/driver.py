@@ -112,6 +112,10 @@ class DockerDriver:
                   cpu: float, mem_mb: int, pids_limit: int) -> dict:
         if not SLUG_RE.match(slug):
             raise ProvisionError(f"invalid slug {slug!r}")
+        from app.core.config import get_settings
+        mirza = image == get_settings().mirza_image
+        if mirza and delivery_mode != "webhook":
+            raise ProvisionError("Mirza requires a direct HTTPS webhook")
         container_name = f"fx-{slug}"
         egress_net = f"fx-{slug}-egress"
         created_container = None
@@ -181,6 +185,7 @@ class DockerDriver:
             created_container.start()
 
             stage_cb("waiting_health")
+            health_path = "app/" if mirza else "panel/login.php"
             deadline = time.time() + 300
             while time.time() < deadline:
                 created_container.reload()
@@ -188,7 +193,7 @@ class DockerDriver:
                     tail = created_container.logs(tail=30).decode(errors="replace")
                     raise ProvisionError(f"container exited during install; logs tail:\n{tail[-1500:]}")
                 code, _ = created_container.exec_run(
-                    ["curl", "-fs", f"http://127.0.0.1/{env['URL_PATH']}/panel/login.php"],
+                    ["curl", "-fs", f"http://127.0.0.1/{env['URL_PATH']}/{health_path}"],
                     stderr=False,
                 )
                 if code == 0:
@@ -200,7 +205,10 @@ class DockerDriver:
             warning = None
             if delivery_mode in ("webhook", "tunnel") and domain:
                 stage_cb("checking_webapp")
-                self.verify_webapp(domain, slug)
+                if mirza:
+                    self.verify_mirza(domain, slug)
+                else:
+                    self.verify_webapp(domain, slug)
                 stage_cb("setting_webhook")
                 warning = self._setup_webhook(domain, slug, bot_token)
 
@@ -221,6 +229,31 @@ class DockerDriver:
             if isinstance(exc, ProvisionError):
                 raise
             raise ProvisionError(str(exc)) from exc
+
+    @staticmethod
+    def verify_mirza(domain: str, slug: str) -> None:
+        with httpx.Client(base_url=f"https://{domain}/{slug}/", timeout=5) as client:
+            for attempt in range(6):
+                try:
+                    page = client.get("app/")
+                    if page.status_code != 200 or page.headers.get("X-Botsaz-Instance") != slug:
+                        raise ValueError
+                    paths = re.findall(r'(?:src|href)="\./((?:assets|js)/[\w.-]+\.(?:js|css))"', page.text)
+                    if not any(x.endswith(".css") for x in paths) or not any(x.startswith("assets/index-") and x.endswith(".js") for x in paths):
+                        raise ValueError
+                    for path in paths:
+                        asset = client.get("app/" + path)
+                        mime = "javascript" if path.endswith(".js") else "text/css"
+                        if asset.status_code != 200 or mime not in asset.headers.get("content-type", ""):
+                            raise ValueError
+                    api = client.get("api/miniapp?actions=user_info")
+                    if api.status_code == 403 and api.json().get("status") is False:
+                        return
+                except (httpx.HTTPError, ValueError, AttributeError):
+                    pass
+                if attempt < 5:
+                    time.sleep(3)
+            raise ProvisionError("Mirza public Mini App check failed")
 
     @staticmethod
     def verify_webapp(domain: str, slug: str, attempts: int = 6) -> None:

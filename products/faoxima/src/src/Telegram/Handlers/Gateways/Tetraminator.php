@@ -59,14 +59,7 @@ final class Tetraminator
         ];
         $rxTetraminatorPending = \Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::findPendingForUser($pdo, $from_id, $rxTetraminatorInvoice, $rxTetraminatorAmount, $rxTetraminatorContext);
         if ($rxTetraminatorPending !== null) {
-            $rxTetraminatorOrder = (string) $rxTetraminatorPending['id_order'];
-            $rxTetraminatorFresh = \Faoxima\Payments\Gateways\Tetraminator\BotRuntime::tetraminatorPollThrottled($rxTetraminatorOrder, $from_id);
-            if (is_array($rxTetraminatorFresh)) {
-                $rxTetraminatorPending = $rxTetraminatorFresh;
-            }
-            $rxTetraminatorView = \Faoxima\Payments\Gateways\Tetraminator\BotRuntime::tetraminatorBotPaymentView($rxTetraminatorPending);
-            $message_id = sendmessage($from_id, $rxTetraminatorView['text'], $rxTetraminatorView['keyboard'], 'HTML');
-            \Faoxima\Payments\Settlement\PendingInvoices::updatePaymentMessageId($message_id, $rxTetraminatorOrder);
+            \Faoxima\Payments\Settlement\PendingInvoices::rx_send_pending_gateway_invoice_notice($from_id, $message_id, $rxTetraminatorPending, 'tetraminator');
             return;
         }
         if (!\Faoxima\Payments\Gateways\Tetraminator\Client::enabled($pdo)) {
@@ -100,6 +93,7 @@ final class Tetraminator
         if ($rxTetraminatorStored === null || !\Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::linkAvailable($rxTetraminatorStored)) {
             if ($rxTetraminatorStored !== null) {
                 $rxTetraminatorView = \Faoxima\Payments\Gateways\Tetraminator\BotRuntime::tetraminatorBotPaymentView($rxTetraminatorStored);
+                \Faoxima\Telegram\Media\EventMedia::finalizingStatus($rxTetraminatorStored);
                 $message_id = sendmessage($from_id, $rxTetraminatorView['text'], $rxTetraminatorView['keyboard'], 'HTML');
                 \Faoxima\Payments\Settlement\PendingInvoices::updatePaymentMessageId($message_id, $randomString);
             }

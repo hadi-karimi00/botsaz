@@ -258,7 +258,7 @@ final class ServiceDelivery
             return $response;
         }
 
-        curl_close($ch);
+        unset($ch);
     }
 
     public static function outputlunksub($url)
@@ -285,7 +285,7 @@ final class ServiceDelivery
             echo 'Error:' . curl_error($ch);
         }
         return $result;
-        curl_close($ch);
+        unset($ch);
     }
 
     public static function normalizeServiceConfigs($configs, $subscriptionUrl = null)
@@ -489,6 +489,7 @@ final class ServiceDelivery
         $files = [];
         $text = [];
         $keyboardState = 'skipped';
+        $serviceMessage = null;
         foreach ($attachments as $item) {
             $index++;
             $name = $item['name'];
@@ -518,6 +519,7 @@ final class ServiceDelivery
                         'text_state' => $fallback['state'],
                         'text_chunks_confirmed' => $fallback['chunks_confirmed'] ?? 0,
                         'caption_source' => $required ? 'separate_text' : 'none',
+                        'text_message_result' => $fallback['result'] ?? null,
                     ];
                 }
             } catch (Throwable $e) {
@@ -527,6 +529,9 @@ final class ServiceDelivery
             }
             $state = $detail['media_state'];
             $captionState = $detail['text_state'];
+            if ($index === 1) {
+                $serviceMessage = self::rxConfirmedServiceMessage($result, $detail);
+            }
             if ($keyboard !== null) {
                 $keyboardState = $state;
                 if ($state === 'failed' && in_array($captionState, ['confirmed', 'unknown'], true)) {
@@ -559,8 +564,21 @@ final class ServiceDelivery
             'text_delivery_status' => $text ? \Faoxima\Services\Fulfillment\DeliveryState::deliveryAggregate($text) : 'skipped',
             'keyboard_state' => $keyboardState,
             'delivery_status' => $files ? \Faoxima\Services\Fulfillment\DeliveryState::deliveryAggregate(array_merge($files, $text)) : 'failed',
+            'service_message' => $serviceMessage,
         ];
         return $sentAny;
+    }
+
+    private static function rxConfirmedServiceMessage($result, $delivery)
+    {
+        if (!is_array($delivery)) {
+            return null;
+        }
+        $separate = ($delivery['caption_source'] ?? '') === 'separate_text';
+        if (($delivery[$separate ? 'text_state' : 'media_state'] ?? '') !== 'confirmed') {
+            return null;
+        }
+        return $separate ? ($delivery['text_message_result'] ?? null) : $result;
     }
 
     public static function rxDeliveryAvailability($panel_info, $config, $sub_link)
@@ -583,7 +601,8 @@ final class ServiceDelivery
         $validConfigs = is_array($config) ? array_values(array_filter($config, function ($item) {
             return is_string($item) && trim($item) !== '';
         })) : [];
-        $hasConfig = (($panel_info['config'] ?? '') == "onconfig") && !empty($validConfigs);
+        $hasConfig = (($panel_info['config'] ?? '') == "onconfig")
+            && (!empty($validConfigs) || !empty($panel_info['connector_files_pending']));
         return ['sub' => $hasSub, 'config' => $hasConfig];
     }
 
@@ -942,6 +961,11 @@ final class ServiceDelivery
             $result['file_states'] = $fileStates;
             return self::rxAutoFileIncludeUnresolved($result, $state, $handled);
         }
+        if ((string) ($panel['type'] ?? '') === 'connector') {
+            $handled = [];
+            $result = \Faoxima\Services\Panels\Drivers\Connector::autoDeliverFiles($panel, $username_service, $user_id, $invoice_id, $state, $pdo, $handled);
+            return self::rxAutoFileIncludeUnresolved($result, $state, $handled);
+        }
         if ((string) ($panel['type'] ?? '') === 'WGDashboard') {
             $content = (string) $sub_link;
             if (trim($content) === '' && is_object($autoManager)) {
@@ -1011,7 +1035,7 @@ final class ServiceDelivery
         foreach ($links as $index => $link) {
             $rawLink = (string) $link;
             $link = trim((string) $link);
-            if ($link === '' || (method_exists(\Faoxima\Services\Panels\Drivers\JovadPanel::class, 'jovadIsProtocolMarker') && \Faoxima\Services\Panels\Drivers\JovadPanel::jovadIsProtocolMarker($link))) {
+            if ($link === '' || \Faoxima\Services\Panels\Drivers\Connector::isFileMarker($link) || (method_exists(\Faoxima\Services\Panels\Drivers\JovadPanel::class, 'jovadIsProtocolMarker') && \Faoxima\Services\Panels\Drivers\JovadPanel::jovadIsProtocolMarker($link))) {
                 continue;
             }
             $fileKey = '';
@@ -1153,6 +1177,9 @@ final class ServiceDelivery
                 $rxNoticeKey = in_array((string) $summary['delivery_status'], ['failed', 'partial'], true)
                     ? 'service_files_incomplete_contact_support'
                     : 'service_files_pending_retry';
+                if ($rxNoticeKey === 'service_files_incomplete_contact_support') {
+                    \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $rxNotifyUser, $invoice_id);
+                }
                 sendmessage($rxNotifyUser, \Faoxima\Telegram\Support\MessageTemplates::get($rxNoticeKey), null, 'HTML');
             } catch (Throwable $e) {
             }
@@ -1217,9 +1244,10 @@ final class ServiceDelivery
         return $deliveryStatus;
     }
 
-    public static function sendMessageService($panel_info, $config, $sub_link, $username_service, $reply_markup, $caption, $invoice_id, $user_id = null, $image = 'images.jpg', $auto_files = false, ?array &$deliveryResult = null)
+    public static function sendMessageService($panel_info, $config, $sub_link, $username_service, $reply_markup, $caption, $invoice_id, $user_id = null, $image = 'images.jpg', $auto_files = false, ?array &$deliveryResult = null, &$serviceMessage = null, bool $successMedia = false)
     {
         global $setting, $from_id;
+        $serviceMessage = null;
         $config = self::normalizeServiceConfigs($config);
         if (!\Faoxima\Telegram\Support\Transport::check_active_btn($setting['keyboardmain'], "text_help"))
             $reply_markup = null;
@@ -1239,7 +1267,7 @@ final class ServiceDelivery
             $rxDeliveryComponents[$name]['required'] = $required;
             $rxDeliveryComponents[$name]['state'] = $state;
         };
-        $rxSendServiceText = static function ($keyboard) use ($user_id, &$cleanCaption, $rxSetDelivery): array {
+        $rxSendServiceText = static function ($keyboard) use ($user_id, &$cleanCaption, &$serviceMessage, $rxSetDelivery): array {
             $result = sendmessage($user_id, $cleanCaption, $keyboard, 'HTML');
             $state = \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($result);
             $chunks = (int) ($result['_rx_confirmed_text_chunks'] ?? 0);
@@ -1251,6 +1279,9 @@ final class ServiceDelivery
             }
             if ($state !== 'confirmed' && $chunks > 0) {
                 $rxSetDelivery('text_chunks', 'confirmed');
+            }
+            if ($state === 'confirmed') {
+                $serviceMessage = $result;
             }
             return [$result, $state, $chunks];
         };
@@ -1320,12 +1351,16 @@ final class ServiceDelivery
                 }
             }
             $cleanCaption = self::rxStripDeliveryContentFromCaption($caption);
+            if ($successMedia) {
+                $cleanCaption = \Faoxima\Telegram\Media\EventMedia::leadDelivery($user_id, $invoice_id, $cleanCaption);
+            }
             $hasSubOffer = self::rxDeliveryAvailability($panel_info, ['__manual__' => $manual], $manual['sub'])['sub'];
             $hasConfigOffer = !empty($textItems);
 
             if (!empty($fileItems)) {
                 $fileKeyboard = self::rxBuildDeliveryOffer($panel_info, $invoice_id, $hasConfigOffer, $hasSubOffer, $reply_markup) ?? $reply_markup;
                 self::rxManualsaleSendFileItems($user_id, $username_service, $fileItems, $cleanCaption, $fileKeyboard, 0, 0, $fileDelivery);
+                $serviceMessage = $fileDelivery['service_message'] ?? null;
                 foreach ($fileDelivery['files'] as $index => $item) {
                     $rxSetDelivery('file_' . $index, $item['state']);
                 }
@@ -1333,6 +1368,7 @@ final class ServiceDelivery
                     $rxSetDelivery('file_caption_' . $index, $item['state']);
                 }
                 if ($fileDelivery['keyboard_state'] === 'failed') {
+                    \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::DELIVERY_FAILED, $user_id, $invoice_id);
                     $keyboardResult = sendmessage($user_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_files_incomplete_contact_support'), $fileKeyboard, 'HTML');
                     $rxSetDelivery('file_keyboard_notice', \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($keyboardResult), false);
                 }
@@ -1344,11 +1380,13 @@ final class ServiceDelivery
             $offerKeyboard = self::rxBuildDeliveryOffer($panel_info, $invoice_id, $availability['config'], $availability['sub'], $reply_markup);
             if ($offerKeyboard === null) {
                 $rxManualPlainResult = sendmessage($user_id, $cleanCaption, $reply_markup, 'HTML');
+                $serviceMessage = $rxManualPlainResult;
                 $rxSetDelivery('text', \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($rxManualPlainResult), true);
                 $rxDeliveryDone();
                 return;
             }
             $rxManualOfferResult = sendmessage($user_id, $cleanCaption, $offerKeyboard, 'HTML');
+            $serviceMessage = $rxManualOfferResult;
             $rxSetDelivery('text', \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($rxManualOfferResult), true);
             $rxDeliveryDone();
             return;
@@ -1359,6 +1397,9 @@ final class ServiceDelivery
         $cleanCaption = self::rxAppendSubscriptionLinkLine($cleanCaption, $availability['sub'] ? $sub_link : '', $panel_info);
         $offerKeyboard = self::rxBuildDeliveryOffer($panel_info, $invoice_id, $availability['config'], $availability['sub'], $reply_markup);
         $finalKeyboard = $offerKeyboard === null ? $reply_markup : $offerKeyboard;
+        if ($successMedia) {
+            $cleanCaption = \Faoxima\Telegram\Media\EventMedia::leadDelivery($user_id, $invoice_id, $cleanCaption);
+        }
         $rxServiceCaptionHasTable = is_string($cleanCaption) && preg_match('~<table\b~i', $cleanCaption) === 1;
         $rxSafeMediaCaption = method_exists(\Faoxima\Services\Delivery\ServiceDelivery::class, 'rxPrepareSafeMediaCaption') ? self::rxPrepareSafeMediaCaption($cleanCaption) : $cleanCaption;
         $rxServiceCaptionNeedsSplit = $rxSafeMediaCaption === null || $rxServiceCaptionHasTable;
@@ -1370,16 +1411,8 @@ final class ServiceDelivery
         }
 
         if (method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_renderInfoCardForInvoice')) {
-            $cardPath = \Faoxima\Telegram\Support\InfoCards::nm_renderInfoCardForInvoice($panel_info, $username_service, $invoice_id, $user_id);
+            $cardPath = \Faoxima\Telegram\Support\InfoCards::nm_renderInfoCardForInvoice($panel_info, $username_service, $invoice_id, $user_id, $availability['sub'] ? $sub_link : '');
             if ($cardPath !== null) {
-                $kb = json_decode((string) $finalKeyboard, true);
-                if (!is_array($kb) || !isset($kb['inline_keyboard']) || !is_array($kb['inline_keyboard'])) {
-                    $kb = ['inline_keyboard' => []];
-                }
-                if (!method_exists(\Faoxima\Telegram\Support\InfoCardRenderer::class, 'isQrDisabled') || !\Faoxima\Telegram\Support\InfoCardRenderer::isQrDisabled()) {
-                    array_unshift($kb['inline_keyboard'], [['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_qr_code_btn', '📷 دریافت QR Code'), 'callback_data' => 'infocard_qr_' . $invoice_id]]);
-                }
-                $cardKeyboard = json_encode($kb, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $rxCardPhotoResult = null;
                 $rxCardTextResult = null;
                 $rxCardTextState = 'not_attempted';
@@ -1394,13 +1427,13 @@ final class ServiceDelivery
                         $rxSetDelivery('card', $rxCardPhotoState, true);
                         @unlink($cardPath);
                         $rxCardTextAttempted = true;
-                        [$rxCardTextResult, $rxCardTextState, $rxCardTextChunks] = $rxSendServiceText($cardKeyboard);
+                        [$rxCardTextResult, $rxCardTextState, $rxCardTextChunks] = $rxSendServiceText($finalKeyboard);
                         $rxSetDelivery('text', $rxCardTextState, true);
                         $rxServiceCaptionDelivered = $rxCardTextState === 'confirmed';
                         $rxCardQrState = 'not_attempted';
-                        if ($rxCardTextState === 'failed' && $rxCardTextChunks === 0 && method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_sendServiceQrFallback') && is_string($sub_link) && trim($sub_link) !== '') {
+                        if ($rxCardPhotoState === 'failed' && $rxCardTextState === 'failed' && $rxCardTextChunks === 0 && method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_sendServiceQrFallback') && is_string($sub_link) && trim($sub_link) !== '') {
                             $rxCardQrDetail = null;
-                            $rxCardQrFallback = \Faoxima\Telegram\Support\InfoCards::nm_sendServiceQrFallback($user_id, $sub_link, $image, '', $cardKeyboard, $rxCardQrDetail);
+                            $rxCardQrFallback = \Faoxima\Telegram\Support\InfoCards::nm_sendServiceQrFallback($user_id, $sub_link, $image, '', $finalKeyboard, $rxCardQrDetail);
                             $rxCardQrState = is_array($rxCardQrDetail) ? (string) ($rxCardQrDetail['state'] ?? \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($rxCardQrFallback)) : \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($rxCardQrFallback);
                             $rxSetDelivery('qr', $rxCardQrState, $rxCardQrState !== 'skipped');
                         }
@@ -1415,8 +1448,9 @@ final class ServiceDelivery
                         'photo'        => new CURLFile($cardPath),
                         'caption'      => $cleanCaption,
                         'parse_mode'   => 'HTML',
-                        'reply_markup' => $cardKeyboard,
+                        'reply_markup' => $finalKeyboard,
                     ], null, $rxCardDelivery);
+                    $serviceMessage = self::rxConfirmedServiceMessage($rxCardResult, $rxCardDelivery);
                     $rxCardState = $rxCardDelivery['media_state'];
                     $rxSetDelivery('card', $rxCardState, true);
                     if ($rxTextRequired) {
@@ -1501,6 +1535,7 @@ final class ServiceDelivery
                 $rxQrDetail = null;
                 $rxQrCaption = $cleanCaption;
                 $rxQrDelivered = \Faoxima\Telegram\Support\InfoCards::nm_sendServiceQrFallback($user_id, $sub_link, $image, $rxQrCaption, $finalKeyboard, $rxQrDetail);
+                $serviceMessage = self::rxConfirmedServiceMessage($rxQrDetail['media_result'] ?? null, $rxQrDetail);
                 $rxQrState = is_array($rxQrDetail) ? (string) ($rxQrDetail['state'] ?? \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($rxQrDelivered)) : \Faoxima\Services\Fulfillment\DeliveryState::deliveryResultState($rxQrDelivered);
                 $rxQrCaptionComplete = $rxTextRequired && ($rxQrDetail['caption_delivery_state'] ?? null) === 'confirmed';
                 $rxQrCaptionSeparate = ($rxQrDetail['caption_source'] ?? '') === 'separate_text';

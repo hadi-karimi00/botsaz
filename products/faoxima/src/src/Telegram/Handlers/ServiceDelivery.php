@@ -57,7 +57,7 @@ final class ServiceDelivery
                 return;
             }
             $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-            if (($marzban_list_get['type'] ?? '') === 'jovadpanel' && ($marzban_list_get['sublink'] ?? '') !== 'onsublink') {
+            if (in_array(($marzban_list_get['type'] ?? ''), ['jovadpanel', 'connector'], true) && ($marzban_list_get['sublink'] ?? '') !== 'onsublink') {
                 sendmessage($from_id, $datatextbot['dyn_errors_feature_unavailable_short'] ?? "❌ این قابلیت در دسترس نیست.", null, 'html');
                 return;
             }
@@ -122,7 +122,7 @@ final class ServiceDelivery
             if ($savedLink !== '') {
                 $marzban_list_get = \Faoxima\Services\Delivery\ServiceDelivery::rxPurchaseDeliveryPanel($marzban_list_get, $savedLink);
             }
-            if (($marzban_list_get['type'] ?? '') === 'jovadpanel' && ($marzban_list_get['sublink'] ?? '') !== 'onsublink') {
+            if (in_array(($marzban_list_get['type'] ?? ''), ['jovadpanel', 'connector'], true) && ($marzban_list_get['sublink'] ?? '') !== 'onsublink') {
                 sendmessage($from_id, $datatextbot['dyn_errors_feature_unavailable_short'] ?? "❌ این قابلیت در دسترس نیست.", null, 'html');
                 return;
             }
@@ -141,21 +141,49 @@ final class ServiceDelivery
                     $bakinfos = json_encode(['inline_keyboard' => [$manualBackRow]]);
                 }
                 \Faoxima\Core\Database\Db::update("user", "Processing_value", $nameloc['username'], "id", $from_id);
-                sendmessage($from_id, "
+                $rxLinkSent = sendmessage($from_id, "
 {$textbotlang['users']['stateus']['linksub']}
 
 <code>{$manualDelivery['sub']}</code>", $bakinfos, 'HTML');
+                \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($rxLinkSent['ok']));
                 return;
             }
+            $isConnector = ($marzban_list_get['type'] ?? '') === 'connector';
             try {
-                $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+                $DataUserOut = $isConnector
+                    ? \Faoxima\Services\Panels\Drivers\Connector::dataUser($marzban_list_get, $nameloc['username'], true, true)
+                    : $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
             } catch (\Throwable $e) {
                 $DataUserOut = ['status' => 'Unsuccessful'];
             }
+            if ($isConnector && ($DataUserOut['status'] ?? 'Unsuccessful') !== 'Unsuccessful' && empty($DataUserOut['subscription_url'])) {
+                $connectorState = $DataUserOut['connector_configs']['state'] ?? '';
+                $message = match ($DataUserOut['subscription_state'] ?? $connectorState) {
+                    'sample_disabled' => '📎 این پلن برای تحویل فایل تنظیم شده است. فایل‌ها را از «دریافت کانفیگ» بگیرید.',
+                    'missing_from_response' => '⚠️ پنل برای این سرویس هنوز لینک اشتراک قابل استفاده‌ای برنگردانده است. فایل‌ها را از «دریافت کانفیگ» بگیرید.',
+                    'pending' => '⏳ لینک و فایل‌های این سرویس هنوز آماده نشده‌اند. کمی بعد دوباره بررسی کنید.',
+                    'unavailable' => '⚠️ وضعیت سرویس خوانده شد، اما دریافت کانفیگ فعلاً ممکن نیست. کمی بعد دوباره تلاش کنید.',
+                    default => '📎 کانکتور برای این سرویس لینک اشتراک ارائه نکرده است. فایل‌ها را از «دریافت کانفیگ» بگیرید.',
+                };
+                $rows = [];
+                if (($marzban_list_get['config'] ?? '') === 'onconfig') {
+                    $rows[] = [[
+                        'text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_get_config'),
+                        'callback_data' => 'config_' . $nameloc['id_invoice'],
+                    ]];
+                }
+                $rows[] = [[
+                    'text' => $textbotlang['users']['stateus']['backinfo'],
+                    'callback_data' => 'product_' . $nameloc['id_invoice'],
+                ]];
+                sendmessage($from_id, $message, json_encode(['inline_keyboard' => $rows]), 'html');
+                return;
+            }
             if (($DataUserOut['status'] ?? 'Unsuccessful') === 'Unsuccessful' || empty($DataUserOut['subscription_url'])) {
-                if ($savedLink !== '' && !in_array(strtolower((string) ($DataUserOut['status'] ?? '')), ['disabled', 'expired', 'limited'], true)) {
+                if (!$isConnector && $savedLink !== '' && !in_array(strtolower((string) ($DataUserOut['status'] ?? '')), ['disabled', 'expired', 'limited'], true)) {
                     $copy = \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($savedLink, '📋 کپی لینک اشتراک');
-                    sendmessage($from_id, '<code>' . htmlspecialchars($savedLink, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>', $copy, 'HTML');
+                    $rxLinkSent = sendmessage($from_id, '<code>' . htmlspecialchars($savedLink, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>', $copy, 'HTML');
+                    \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($rxLinkSent['ok']));
                     return;
                 }
                 $offlinePanel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
@@ -205,6 +233,7 @@ final class ServiceDelivery
                     if ($configDelivery['delivery_status'] !== 'completed') {
                         sendmessage($from_id, \Faoxima\Telegram\Support\NavigationFunctionsHelpers::rxConfigDeliveryNotice($configDelivery['delivery_status']), null, 'HTML');
                     }
+                    \Faoxima\Telegram\Feedback\Reactions::delivered($configDelivery['delivery_status'] === 'completed');
                 } finally {
                     @unlink($wgSubPath);
                 }
@@ -228,8 +257,10 @@ final class ServiceDelivery
                     'reply_markup' => $bakinfos,
                 ], null, $rxQrDelivery, true);
                 unlink($urlimage);
+                \Faoxima\Telegram\Feedback\Reactions::delivered(($rxQrDelivery['delivery_status'] ?? '') === 'completed');
             } else {
-                sendmessage($from_id, $textsub, $bakinfos, 'HTML');
+                $rxLinkSent = sendmessage($from_id, $textsub, $bakinfos, 'HTML');
+                \Faoxima\Telegram\Feedback\Reactions::delivered(!empty($rxLinkSent['ok']));
             }
             break;
         case 'remove_auto':
@@ -288,6 +319,7 @@ final class ServiceDelivery
                     $DataUserOut['links'] = $remnaConfigs['links'];
                 }
             }
+            $DataUserOut['links'] = \Faoxima\Services\Panels\Drivers\Zagros::zagrosAugmentLinks(is_array($DataUserOut['links'] ?? null) ? $DataUserOut['links'] : [], $_remnaPanelChk, (string) $nameloc['username']);
             if (count($DataUserOut['links']) === 0) {
                 sendmessage($from_id, \Faoxima\Telegram\Keyboard\LegacyFunctionsHelpers::keyboard_config_unavailable_text($DataUserOut), null, 'html');
                 return;
@@ -298,7 +330,9 @@ final class ServiceDelivery
                 sendmessage($from_id, \Faoxima\Telegram\Keyboard\LegacyFunctionsHelpers::keyboard_config_unavailable_text($DataUserOut, 'invalid'), null, 'html');
                 return;
             }
-            \Faoxima\Telegram\Conversation\OnboardingHelpers::rx_config_deliver_list($from_id, $message_id, "📌 از لیست زیر یک کانفیگ را انتخاب استفاده نمایید.", $configKeyboard);
+            if (\Faoxima\Telegram\Conversation\OnboardingHelpers::rx_config_deliver_list($from_id, $message_id, "📌 از لیست زیر یک کانفیگ را انتخاب استفاده نمایید.", $configKeyboard)) {
+                \Faoxima\Telegram\Feedback\Reactions::accepted();
+            }
             break;
         }
 

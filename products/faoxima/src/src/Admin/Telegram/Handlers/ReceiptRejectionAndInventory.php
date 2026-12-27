@@ -19,6 +19,8 @@ final class ReceiptRejectionAndInventory
         $cmConf,
         $cmMan,
         $cmRej,
+        $cxApprove,
+        $cxDismiss,
         $from_id,
         $keyboardadmin,
         $message_id,
@@ -84,7 +86,10 @@ final class ReceiptRejectionAndInventory
                 }
             }
             $_target_user_id = $Payment_report['id_user'] ?? null;
-            if ($_target_user_id) { sendmessage($_target_user_id, $text_reject, null, 'HTML'); }
+            if ($_target_user_id) {
+                \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::PAYMENT_FAILED, $_target_user_id, $user['Processing_value_one']);
+                sendmessage($_target_user_id, $text_reject, null, 'HTML');
+            }
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
             break;
         case 2:
@@ -275,6 +280,7 @@ final class ReceiptRejectionAndInventory
             \Faoxima\Core\Database\Db::update("Payment_report", "dec_not_confirmed", $cmReason, "id_order", $cmOrderId);
             \Faoxima\Core\Database\Db::update("Payment_report", "at_updated", date('Y/m/d H:i:s'), "id_order", $cmOrderId);
 
+            \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::PAYMENT_FAILED, $cmUserId, $cmOrderId);
             sendmessage(
                 $cmUserId,
                 "❌ <b>درخواست بررسی دستی پرداخت کریپتوی شما رد شد.</b>\n\n"
@@ -298,6 +304,24 @@ final class ReceiptRejectionAndInventory
                     'parse_mode' => 'HTML',
                 ]);
             }
+            break;
+        case 9:
+        case 10:
+            $cxClaimId = $adminAction === 9 ? (int) $cxApprove[1] : (int) $cxDismiss[1];
+            if ($adminAction === 9) {
+                $cxResult = \Faoxima\Payments\Crypto\CryptoVerification::adminApprove($cxClaimId, (string) $cxApprove[2], (string) $from_id, (string) $username);
+            } else {
+                $cxResult = \Faoxima\Payments\Crypto\CryptoVerification::adminDismiss($cxClaimId, (string) $from_id, (string) $username);
+            }
+            if (empty($cxResult['ok'])) {
+                \Faoxima\Payments\Crypto\CryptoReview::publish($cxClaimId);
+            }
+            telegram('answerCallbackQuery', [
+                'callback_query_id' => $callback_query_id,
+                'text' => (string) ($cxResult['message'] ?? ''),
+                'show_alert' => empty($cxResult['ok']),
+                'cache_time' => 0,
+            ]);
             break;
         }
 

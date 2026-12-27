@@ -97,6 +97,7 @@ final class PendingInvoices
             'cubepay'     => 'cubepay',
             'variza'      => 'variza',
             'abangateway' => 'abangateway',
+            'residesh' => 'residesh',
         ];
     }
 
@@ -120,7 +121,7 @@ final class PendingInvoices
     {
         $sql = "SELECT id_order FROM Payment_report
                  WHERE id_user = ? AND Payment_Method = ?
-                   AND payment_Status IN ('Unpaid', 'pending', 'waiting', 'processing', 'reconciling', 'manual_review')
+                   AND payment_Status IN ('Unpaid', 'AwaitingHash', 'pending', 'waiting', 'processing', 'reconciling', 'manual_review')
                    AND COALESCE(direct_payment_done, 0) = 0 AND time >= ?";
         $params = [$userId, $method, date('Y/m/d H:i:s', time() - $minutes * 60)];
         if ($miniApp !== null) {
@@ -160,7 +161,7 @@ final class PendingInvoices
         if (!($pdo instanceof PDO)) {
             return;
         }
-        if ($paymentMethod === 'rialit' || $paymentMethod === 'tetraminator') {
+        if ($paymentMethod === 'rialit' || $paymentMethod === 'tetraminator' || $paymentMethod === 'customgw') {
             return;
         }
         try {
@@ -217,29 +218,28 @@ final class PendingInvoices
         }
     }
 
-    public static function findPendingGatewayInvoice($userId, $paymentMethod)
+    public static function findPendingGatewayInvoice($userId, $paymentMethod): ?array
     {
         global $pdo;
         if (!($pdo instanceof PDO)) {
-            return null;
+            throw new PendingInvoiceLookupFailed('Payment database is unavailable.');
         }
 
-        self::rx_purge_stale_gateway_invoices($userId, $paymentMethod);
-
         try {
+            self::rx_purge_stale_gateway_invoices($userId, $paymentMethod);
             $stmt = $pdo->prepare(
-                "SELECT id_order, Payment_Method, payment_Status, price, time
-                   FROM Payment_report
+                "SELECT * FROM Payment_report
                   WHERE id_user = :u
                     AND Payment_Method = :m
-                    AND payment_Status IN ('Unpaid','pending','waiting')
+                    AND payment_Status IN ('Unpaid','pending','waiting','processing','reconciling','manual_review')
+                    AND COALESCE(direct_payment_done, 0) = 0
                   ORDER BY id DESC LIMIT 1"
             );
             $stmt->execute([':u' => (string) $userId, ':m' => $paymentMethod]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
             error_log('[findPendingGatewayInvoice] query failed: ' . $e->getMessage());
-            return null;
+            throw new PendingInvoiceLookupFailed('Pending gateway invoice lookup failed.', 0, $e);
         }
 
         return is_array($row) ? $row : null;
@@ -247,77 +247,10 @@ final class PendingInvoices
 
     public static function cancelPendingGatewayInvoice($userId, $paymentMethod, $orderId)
     {
-        global $pdo;
-        if (!($pdo instanceof PDO)) {
-            return false;
-        }
-
-        if ($paymentMethod === 'rialit' || $paymentMethod === 'tetraminator') {
-            return false;
-        }
-
-        try {
-            $report = $pdo->prepare(
-                "SELECT id_order, Payment_Method, payment_Status, atlaspay_order_id
-                   FROM Payment_report
-                  WHERE id_order = :o
-                    AND id_user = :u
-                    AND Payment_Method = :m
-                    AND payment_Status IN ('Unpaid','pending','waiting')
-                  LIMIT 1"
-            );
-            $report->execute([':o' => $orderId, ':u' => (string) $userId, ':m' => $paymentMethod]);
-            $row = $report->fetch(PDO::FETCH_ASSOC);
-        } catch (Throwable $e) {
-            error_log('[cancelPendingGatewayInvoice] lookup failed: ' . $e->getMessage());
-            return false;
-        }
-        if (!is_array($row)) {
-            return false;
-        }
-
-        if ($paymentMethod === 'tonpay' && method_exists(\Faoxima\Payments\Gateways\Tonpay\BotRuntime::class, 'tonpayCustomFetchReport')) {
-            $customReport = \Faoxima\Payments\Gateways\Tonpay\BotRuntime::tonpayCustomFetchReport($orderId);
-            if ($customReport !== null) {
-                $customResult = \Faoxima\Payments\Gateways\Tonpay\BotRuntime::tonpayCustomCancel($orderId, (string) $userId);
-                return !empty($customResult['ok']);
-            }
-        }
-
-        if ($paymentMethod === 'atlaspay' && method_exists(\Faoxima\Payments\Gateways\Atlaspay\BotRuntime::class, 'atlaspayCustomFetchReport')) {
-            $customReport = \Faoxima\Payments\Gateways\Atlaspay\BotRuntime::atlaspayCustomFetchReport($orderId);
-            if ($customReport !== null) {
-                $customResult = \Faoxima\Payments\Gateways\Atlaspay\BotRuntime::atlaspayCustomCancel($orderId, (string) $userId);
-                return !empty($customResult['ok']);
-            }
-        }
-
-        if ($paymentMethod === 'atlaspay' && is_callable([\Faoxima\Payments\Gateways\Atlaspay\Client::class, 'cancelOrder'])) {
-            $atlaspayOrderId = trim((string) ($row['atlaspay_order_id'] ?? ''));
-            if ($atlaspayOrderId !== '') {
-                try {
-                    \Faoxima\Payments\Gateways\Atlaspay\Client::cancelOrder($atlaspayOrderId);
-                } catch (Throwable $e) {
-                    error_log('[cancelPendingGatewayInvoice] atlaspayCancelOrder failed: ' . $e->getMessage());
-                }
-            }
-        }
-
-        try {
-            $stmt = $pdo->prepare(
-                "UPDATE Payment_report
-                    SET payment_Status = 'cancelled'
-                  WHERE id_order = :o
-                    AND id_user = :u
-                    AND Payment_Method = :m
-                    AND payment_Status IN ('Unpaid','pending','waiting')"
-            );
-            $stmt->execute([':o' => $orderId, ':u' => (string) $userId, ':m' => $paymentMethod]);
-            return $stmt->rowCount() > 0;
-        } catch (Throwable $e) {
-            error_log('[cancelPendingGatewayInvoice] update failed: ' . $e->getMessage());
-            return false;
-        }
+        global $pdo, $setting;
+        $row = $pdo instanceof PDO ? InvoiceActions::find($pdo, (string) $userId, (string) $orderId) : null;
+        return $row !== null && $row['Payment_Method'] === $paymentMethod
+            && InvoiceActions::cancel($pdo, $setting, (string) $userId, (string) $orderId)['kind'] === 'cancelled';
     }
 
     public static function rx_gateway_display_name($gatewayKey)
@@ -335,33 +268,37 @@ final class PendingInvoices
             'cubepay'     => 'کیوب‌پی',
             'variza'      => 'واریزا',
             'abangateway' => 'آبان گیت‌وی',
+            'residesh' => 'رسیدش',
         ];
         return $labels[$gatewayKey] ?? $gatewayKey;
     }
 
     public static function rx_send_pending_gateway_invoice_notice($from_id, $message_id, array $pending, $gatewayKey)
     {
-        global $datatextbot;
+        global $pdo, $user;
+        \Faoxima\Telegram\Support\OpenInvoiceNotice::show($pdo, $from_id, $message_id, $pending, (string) $gatewayKey, \Faoxima\Telegram\Support\OpenInvoiceNotice::context((array) $user));
+    }
 
-        $orderId = (string) ($pending['id_order'] ?? '');
-        $priceFmt = number_format((int) ($pending['price'] ?? 0));
-        $text = sprintf(
-            $datatextbot['dyn_pending_gateway_invoice_notice'] ?? "⏳ شما یک فاکتور پرداخت‌نشده در همین درگاه دارید.\n\n🛒 کد فاکتور: <code>%s</code>\n💰 مبلغ: %s تومان\n\nمی‌توانید منتظر بررسی همین فاکتور بمانید یا آن را لغو کرده و فاکتور جدید بسازید.",
-            htmlspecialchars($orderId, ENT_QUOTES, 'UTF-8'),
-            $priceFmt
-        );
-        $kb = json_encode([
-            'inline_keyboard' => [
-                [rx_payment_button((string) $gatewayKey, 'pending_cancel', ['text' => '♻️ لغو و دریافت فاکتور جدید', 'callback_data' => 'rxpgw_cancel_' . $gatewayKey . '_' . $orderId])],
-                [rx_payment_button((string) $gatewayKey, 'back_main', ['text' => '🔙 بازگشت به منوی اصلی', 'callback_data' => 'backuser'])],
-            ],
-        ], JSON_UNESCAPED_UNICODE);
-
-        if (intval($message_id) > 0) {
-            Editmessagetext($from_id, $message_id, $text, $kb, 'HTML');
-        } else {
-            sendmessage($from_id, $text, $kb, 'HTML');
+    public static function renderAfterMedia($chatId, $messageId, $text, $keyboard, $orderId, bool $mediaSent)
+    {
+        if ($mediaSent && (string) $orderId !== '') {
+            $response = sendmessage($chatId, $text, $keyboard, 'HTML');
+            if (is_array($response) && !empty($response['ok']) && !empty($response['result']['message_id'])) {
+                try {
+                    if (self::updatePaymentMessageId($response, $orderId) && (int) $messageId > 0) {
+                        $deleted = deletemessage($chatId, $messageId);
+                        if (\Faoxima\Telegram\Rich\Dispatcher::rx_richUi_deleteWasConfirmed($deleted)) {
+                            \Faoxima\Telegram\Rich\Dispatcher::rx_richUi_noteReplacement($chatId, (int) $messageId, (int) $response['result']['message_id']);
+                        }
+                    }
+                } catch (\Throwable $error) {
+                    error_log('Failed to replace payment status message: ' . $error->getMessage());
+                }
+                return $response;
+            }
         }
+
+        return Editmessagetext($chatId, $messageId, $text, $keyboard, 'HTML');
     }
 
     public static function updatePaymentMessageId($response, $orderId)

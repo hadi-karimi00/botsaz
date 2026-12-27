@@ -14,6 +14,7 @@ final class CardAndCryptoSettings
         $NowPaymentsManage,
         $Startelegram,
         $abangateway,
+        $residesh,
         &$adminAction,
         $adminExecution,
         &$adminRouteMatched,
@@ -78,6 +79,8 @@ final class CardAndCryptoSettings
             $adminAction = 9;
         } elseif ($user['step'] == "cryptowallet_set_memo" && empty($datain)) {
             $adminAction = 10;
+        } elseif (preg_match('/^cryptoverify_(hash|auto)$/', (string) $datain, $cvm) && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 14;
         } elseif (preg_match('/^cryptowallet_del_([A-Za-z0-9_]{2,20})$/', (string) $datain, $cwd) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 11;
         } elseif (preg_match('/^cryptowallet_(TRX|TON|USDT_TRC20|USDT_TON)$/', (string) $datain, $cwm) && $adminrulecheck['rule'] == "administrator") {
@@ -96,6 +99,7 @@ final class CardAndCryptoSettings
             NowPaymentsManage: $NowPaymentsManage ?? null,
             Startelegram: $Startelegram ?? null,
             abangateway: $abangateway ?? null,
+            residesh: $residesh ?? null,
             adminAction: $adminAction ?? null,
             adminExecution: $adminExecution ?? null,
             atlaspay: $atlaspay ?? null,
@@ -105,6 +109,7 @@ final class CardAndCryptoSettings
             cmm: $cmm ?? null,
             cubepay: $cubepay ?? null,
             cur: $cur,
+            cvm: $cvm ?? null,
             cwd: $cwd ?? null,
             cwm: $cwm ?? null,
             doneTxt: $doneTxt ?? null,

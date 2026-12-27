@@ -3,7 +3,7 @@
 namespace Faoxima\Telegram\Routing;
 
 /**
- * Handler stage. Inherited by value: $ManagePanel, $Percent, $Response, $_rx_nav_styles, $_rx_svc_styles, $admin_ids, $adminrulecheck, $backuser, $before, $callback_query_id, $codeproduct, $configDelivery, $configs, $connect, $contact_id, $data, $data_limit, $datain, $dataoutput, $datatextbot, $day, $error, $errorreport, $extend, $first_name, $from_id, $id_invoice, $info_product, $keyboard, $keyboard_buy, $lastupdate, $list_marzban_panel_user, $list_marzban_panel_userschange, $manualDeliveryResult, $marzban_list_get, $namekeyboard, $nameloc, $namestatus, $otherreport, $otherservice, $output, $page, $pages, $pdo, $pricelastextend, $prodcut, $product, $randomString, $request_contact, $result, $row, $rwm, $rxCfgQrDelivery, $rxQrDelivery, $rxQvDelivery, $rxSubQrDelivery, $setting, $status, $step_payment, $stmt, $text, $text_inline, $textbotlang, $textconnect, $textextend, $textinfo, $textsub, $timeDiffday, $update, $user, $user_phone, $userdate, $username, $usernameconfig, $value, $valurcashbackextend, $version, $xuiIpLimitConfigured.
+ * Handler stage. Inherited by value: $ManagePanel, $Percent, $Response, $_rx_nav_styles, $_rx_svc_styles, $admin_ids, $adminrulecheck, $backuser, $before, $callback_query_id, $codeproduct, $configDelivery, $configs, $connect, $contact_id, $data, $data_limit, $datain, $dataoutput, $datatextbot, $day, $error, $errorreport, $extend, $first_name, $from_id, $id_invoice, $info_product, $keyboard, $keyboard_buy, $lastupdate, $list_marzban_panel_user, $list_marzban_panel_userschange, $manualDeliveryResult, $marzban_list_get, $namekeyboard, $nameloc, $namestatus, $otherreport, $otherservice, $output, $page, $pages, $pdo, $pricelastextend, $prodcut, $product, $randomString, $request_contact, $result, $row, $rwm, $rxCfgQrDelivery, $rxQrDelivery, $rxSubQrDelivery, $setting, $status, $step_payment, $stmt, $text, $text_inline, $textbotlang, $textconnect, $textextend, $textinfo, $textsub, $timeDiffday, $update, $user, $user_phone, $userdate, $username, $usernameconfig, $value, $valurcashbackextend, $version, $xuiIpLimitConfigured.
  * Inherited or exported by reference: $dataget, $message_id, $telegramHandler, $telegramRoute.
  * Returns true to continue the request pipeline, anything else stops it.
  */
@@ -66,7 +66,6 @@ final class AccountAndServices
         $rwm,
         $rxCfgQrDelivery,
         $rxQrDelivery,
-        $rxQvDelivery,
         $rxSubQrDelivery,
         $setting,
         $status,
@@ -94,12 +93,17 @@ final class AccountAndServices
         $xuiIpLimitConfigured
     ) {
         $telegramRoute = \Faoxima\Telegram\Routing\AccountRoutes::account($user, $text, $datain, $textbotlang, $datatextbot, $from_id, $admin_ids, $dataget);
+        \Faoxima\Telegram\Feedback\Reactions::route($telegramRoute);
         if ($telegramRoute === 'version') {
             sendmessage($from_id, $version, null, 'html');
             unset($telegramRoute);
             return true;
         }
         if ($telegramRoute === 'back') {
+            $phoneRequestRef = DeepLinkEntry::phoneRequestRef((string) ($user['step'] ?? ''));
+            if ($phoneRequestRef !== null) {
+                RouteIntents::release($pdo, $from_id, RouteIntents::CATALOG, $phoneRequestRef);
+            }
             \Faoxima\Telegram\Conversation\HomeNavigation::back(
                 $from_id,
                 $datain == 'backuser' || $datain == 'admin_back',
@@ -110,14 +114,16 @@ final class AccountAndServices
                 'sendmessage',
                 static fn ($state, $userId) => \Faoxima\Telegram\Navigation\Steps::step($state, $userId, $pdo),
                 [\Faoxima\Core\Database\Db::class, 'update'],
-                static fn ($userId, $reason, $options = []) => \Faoxima\Payments\Receipts\Cancellation::cancelAbandonedCardPaymentsForUser($pdo, $userId, $reason, $options),
+                null,
             );
+            \Faoxima\Telegram\Feedback\Reactions::destination($message_id);
             return;
         }
         if ($telegramRoute === 'phone') {
             return \Faoxima\Telegram\Handlers\PhoneVerification::submit(
                 $pdo, $from_id, $user_phone ?? null, $contact_id ?? null, $setting,
                 $textbotlang['users']['number'], $datatextbot['text_start'] ?? '', $request_contact, $keyboard ?? null,
+                DeepLinkEntry::phoneRequestRef((string) ($user['step'] ?? '')),
             );
         }
         if ($telegramRoute === null && method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeHandleStockCallback')
@@ -146,6 +152,7 @@ final class AccountAndServices
             default => null,
         };
 
+        \Faoxima\Telegram\Feedback\Reactions::route($telegramRoute, $telegramHandler);
         $telegramHandlerResult = match ($telegramHandler) {
                 null => true,
                 'AdditionalTime' => \Faoxima\Telegram\Handlers\AdditionalTime::handle(
@@ -392,6 +399,7 @@ final class AccountAndServices
                     _rx_svc_styles: $_rx_svc_styles,
                     backuser: $backuser,
                     callback_query_id: $callback_query_id ?? null,
+                    callbackHasPhoto: !empty($update['callback_query']['message']['photo']),
                     codeproduct: $codeproduct,
                     data: $data,
                     dataget: $dataget,
@@ -409,7 +417,6 @@ final class AccountAndServices
                     pages: $pages,
                     pdo: $pdo ?? null,
                     row: $row,
-                    rxQvDelivery: $rxQvDelivery ?? null,
                     setting: $setting ?? null,
                     status: $status,
                     stmt: $stmt,

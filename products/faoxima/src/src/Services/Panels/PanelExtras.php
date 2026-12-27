@@ -71,7 +71,7 @@ trait PanelExtras
             if ($invoice != false && $invoice['uuid'] != null) {
                 $data['proxy_settings'] = json_decode($invoice['uuid']);
             }
-        } elseif ($panel['type'] == "marzban") {
+        } elseif (in_array($panel['type'], ["marzban", "zagros"], true)) {
             $configuredInbounds = is_array($inbounds) ? $inbounds : (is_string($inbounds) ? json_decode($inbounds, true) : []);
             $existingInbounds = (!empty($user_info['inbounds']) && is_array($user_info['inbounds'])) ? $user_info['inbounds'] : [];
             $mergedInbounds = is_array($configuredInbounds) ? $configuredInbounds : [];
@@ -174,6 +174,13 @@ trait PanelExtras
             $data = array(
                 'data_limit' => $new_limit,
             );
+        } elseif ($panel['type'] == "connector") {
+            $extra_volume = \Faoxima\Services\Panels\Drivers\Connector::addVolume($panel, (string) $username_account, (int) $new_limit);
+            $rxSuccess = !empty($extra_volume['status']);
+            if ($rxSuccess) {
+                \Faoxima\Services\Fulfillment\DeliveryState::notificationCycleReset($invoice['id_invoice'], array('volume_cycle'), array('volume', 'volume_report'));
+            }
+            return $extra_volume;
         } elseif ($panel['type'] == "jovadpanel") {
             $extra_volume = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelAddVolume($panel, (string) $username_account, (int) $new_limit);
             $rxSuccess = !empty($extra_volume['status']);
@@ -262,7 +269,7 @@ trait PanelExtras
             if ($invoice != false && $invoice['uuid'] != null) {
                 $data['proxy_settings'] = json_decode($invoice['uuid']);
             }
-        } elseif ($panel['type'] == "marzban") {
+        } elseif (in_array($panel['type'], ["marzban", "zagros"], true)) {
             $configuredInbounds = is_array($inbounds) ? $inbounds : (is_string($inbounds) ? json_decode($inbounds, true) : []);
             $existingInbounds = (!empty($user_info['inbounds']) && is_array($user_info['inbounds'])) ? $user_info['inbounds'] : [];
             $mergedInbounds = is_array($configuredInbounds) ? $configuredInbounds : [];
@@ -358,6 +365,13 @@ trait PanelExtras
             $data = array(
                 'expire' => $new_limit,
             );
+        } elseif ($panel['type'] == "connector") {
+            $extra_time = \Faoxima\Services\Panels\Drivers\Connector::addTime($panel, (string) $username_account, (int) $new_limit);
+            $rxSuccess = !empty($extra_time['status']);
+            if ($rxSuccess) {
+                \Faoxima\Services\Fulfillment\DeliveryState::notificationCycleReset($invoice['id_invoice'], array('time_cycle'), array('time', 'time_report'));
+            }
+            return $extra_time;
         } elseif ($panel['type'] == "jovadpanel") {
             $extra_time = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelAddTime($panel, (string) $username_account, (int) $new_limit);
             $rxSuccess = !empty($extra_time['status']);

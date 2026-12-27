@@ -61,6 +61,9 @@ final class PrivacyAndPrices
                 sendmessage($from_id, $textbotlang['users']['wheel_luck']['already-participated'], null, 'HTML');
                 return;
             }
+            $rxWheelEntry = '';
+            \Faoxima\Telegram\Media\SectionMedia::rx_section_media_enter('wheel', $from_id, $rxWheelEntry);
+            \Faoxima\Telegram\Media\SectionMedia::rx_section_banner_enter('wheel', $from_id, $rxWheelEntry, 0, null, null, 'html');
             if (intval($setting['Dice']) == 1) {
                 $diceResponse = telegram('sendDice', [
                     'chat_id' => $from_id,
@@ -130,6 +133,7 @@ final class PrivacyAndPrices
             } else {
                 sendmessage($from_id, $textbotlang['users']['wheel_luck']['notWinner'], null, 'HTML');
             }
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             break;
         case 'tron_price':
             $rates = \Faoxima\Payments\Gateways\Tronado\Runtime::requireTronRates(['TRX']);

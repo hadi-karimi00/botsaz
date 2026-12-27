@@ -236,7 +236,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         if (strtolower($filePrefix) === 'none' || $type !== 'WGDashboard') {
             $filePrefix = '';
         }
-        if (in_array($type, ['marzban', 'x-ui_single', 'eylanpanel', 'pasarguard'], true)) {
+        if (in_array($type, ['marzban', 'zagros', 'x-ui_single', 'eylanpanel', 'pasarguard'], true)) {
             if (($panel['sublink'] ?? '') === 'onsublink' && !empty($remote['subscription_url'])) {
                 $config[] = [
                     'type'  => 'link',
@@ -316,6 +316,8 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
                     ];
                 }
             }
+        } elseif ($type === 'connector') {
+            $config = \Faoxima\Services\Panels\Drivers\Connector::miniAppOutput($panel, (string) $invoice['username'], $remote);
         } elseif ($type === 'Manualsale') {
             $manualItemsOut = is_array($remote['manual_items'] ?? null) ? $remote['manual_items'] : [];
             $config = array_merge($config, \Faoxima\Services\Delivery\ServiceOutput::faoxima_build_service_output([
@@ -881,6 +883,10 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             $disabled[] = 'change_location';
         }
 
+        foreach (\Faoxima\Services\Panels\Drivers\Connector::unavailableActions($panel, $remote) as $connectorAction) {
+            $disabled[] = $connectorAction;
+        }
+
         $hasInlineConfig = false;
         $hasInlineSub = false;
         foreach ($configList as $entry) {
@@ -897,7 +903,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         if (!$hasInlineConfig) {
             $shopAllowsConfig = ($statusShowConfig !== 'offconfig');
             $hasFetchableSub  = $hasInlineSub
-                || in_array($panelType, ['marzban', 'x-ui_single', 'remnawave', 'rebecca'], true);
+                || in_array($panelType, ['marzban', 'zagros', 'x-ui_single', 'remnawave', 'rebecca'], true);
 
             if (!($shopAllowsConfig && $hasFetchableSub)) {
                 $disabled[] = 'config';

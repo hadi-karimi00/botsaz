@@ -23,6 +23,7 @@ from aiogram import Bot
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -35,7 +36,7 @@ from app.services import instances as inst_svc
 from app.services import payments as pay_svc
 from app.services import provisioning, readiness
 from app.services import wallet as wallet_svc
-from app.services.pricing import get_setting, list_plans
+from app.services.pricing import CATALOG, get_setting, list_plans
 
 S = get_settings()
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -85,7 +86,7 @@ async def current_user(authorization: str = Header(default="")) -> User:
         user = (await session.execute(select(User).where(User.id == uid))).scalar_one_or_none()
         if user is None:
             user = User(id=uid, username=tg_user.get("username"), first_name=tg_user.get("first_name"),
-                        balance_usd=Decimal("0"))
+                        balance_toman=Decimal("0"))
             session.add(user)
             await session.flush()
         if user.is_banned:
@@ -122,7 +123,7 @@ def instance_view(inst: Instance, plan: Plan | None) -> dict:
 
 async def _notify_owners_receipt(payment_id: int, user_id: int, amount: Decimal,
                                  file_bytes: bytes, filename: str, content_type: str) -> None:
-    caption = f"پرداخت جدید در انتظار تأیید\nشماره پرداخت: #{payment_id}\nکاربر: {user_id}\nمبلغ: {amount} دلار"
+    caption = f"پرداخت جدید در انتظار تأیید\nشماره پرداخت: #{payment_id}\nکاربر: {user_id}\nمبلغ: {amount} تومان"
     markup = {"inline_keyboard": [[
         {"text": "تأیید پرداخت", "callback_data": f"payment:approve:{payment_id}", "style": "success"},
         {"text": "رد پرداخت", "callback_data": f"payment:reject:{payment_id}", "style": "danger"},
@@ -147,11 +148,14 @@ def health() -> dict:
 async def me(user: User = Depends(current_user)) -> dict:
     async with SessionFactory() as session:
         support = await get_setting(session, "support_username", S.support_username)
+        preset = int(await get_setting(session, "preset", "199000"))
+        items = list(await session.scalars(select(Instance.status).where(
+            Instance.user_id == user.id, Instance.status.notin_(["deleted", "failed"]))))
     return {
         "telegram_id": user.id, "username": user.username,
-        "balance_usd": str(user.balance_usd),
+        "balance_toman": str(user.balance_toman),
         "terms_accepted": user.terms_accepted_at is not None,
-        "support_username": support,
+        "support_username": support, "preset": preset, "active": items.count("running"), "total": len(items),
         "instance_mode": S.instance_mode,
     }
 
@@ -182,32 +186,32 @@ async def catalog(user: User = Depends(current_user)) -> list:
                     plans.append({
                         "id": pl.id, "kind": pl.kind, "months": pl.months,
                         "trial_hours": pl.trial_hours,
-                        "price_usd": str(pl.price_usd) if pl.price_usd is not None else None,
-                        "hourly_price_usd": str(pl.hourly_price_usd) if pl.hourly_price_usd is not None else None,
+                        "price_toman": str(pl.price_toman) if pl.price_toman is not None else None,
+                        "hourly_price_toman": str(pl.hourly_price_toman) if pl.hourly_price_toman is not None else None,
                         "min_balance_hours": pl.min_balance_hours,
                         "label": plan_label(pl),
                     })
             out.append({"id": p.id, "slug": p.slug, "title_fa": p.title_fa,
-                        "desc_fa": p.desc_fa, "plans": plans})
+                        "version": CATALOG[p.slug][1], "desc_fa": p.desc_fa, "plans": plans})
         return out
 
 
 class TopupRequest(BaseModel):
-    amount_usd: str
+    amount_toman: str
 
 
 @app.post("/api/topups/manual")
 async def create_topup(req: TopupRequest, user: User = Depends(current_user)) -> dict:
     require_terms(user)
     try:
-        amount = Decimal(req.amount_usd)
+        amount = Decimal(req.amount_toman)
         async with SessionFactory() as session, session.begin():
             payment = await pay_svc.create_manual_topup(session, user.id, amount)
             pid = payment.id
             card = await get_setting(session, "manual_card_number", S.manual_card_number)
     except (InvalidOperation, ValueError):
         raise HTTPException(400, "invalid amount")
-    return {"payment_id": pid, "amount_usd": str(amount),
+    return {"payment_id": pid, "amount_toman": str(amount),
             "card_number": card, "status": "pending"}
 
 
@@ -229,7 +233,7 @@ async def upload_receipt(payment_id: int, file: UploadFile = File(...),
     try:
         async with SessionFactory() as session, session.begin():
             payment = await pay_svc.mark_awaiting_approval(session, payment_id, str(stored), user.id)
-            amount = Decimal(payment.amount_usd)
+            amount = Decimal(payment.amount_toman)
             await asyncio.to_thread(RECEIPT_DIR.mkdir, parents=True, exist_ok=True)
             await asyncio.to_thread(stored.write_bytes, data)
     except pay_svc.InvalidPaymentState:
@@ -353,6 +357,9 @@ class DeleteRequest(BaseModel):
 async def delete_instance(instance_id: int, req: DeleteRequest, user: User = Depends(current_user)) -> dict:
     require_terms(user)
     return await _manage(instance_id, user.id, "delete", req.confirm_username)
+
+
+app.mount("/fonts", StaticFiles(directory=STATIC_DIR / "fonts"), name="fonts")
 
 
 @app.get("/{full_path:path}")

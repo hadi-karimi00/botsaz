@@ -103,6 +103,12 @@ if (!defined('RX_SBV_FEE_MAX')) {
 if (!defined('RX_SBV_RECEIPT_DELAY')) {
     define('RX_SBV_RECEIPT_DELAY', 600);
 }
+if (!defined('RX_SBV_RECEIPT_DELAY_MIN_MINUTES')) {
+    define('RX_SBV_RECEIPT_DELAY_MIN_MINUTES', 1);
+}
+if (!defined('RX_SBV_RECEIPT_DELAY_MAX_MINUTES')) {
+    define('RX_SBV_RECEIPT_DELAY_MAX_MINUTES', 30);
+}
 if (!defined('RX_SBV_LIFETIME_MIN_MINUTES')) {
     define('RX_SBV_LIFETIME_MIN_MINUTES', 30);
 }
@@ -123,6 +129,9 @@ if (!defined('RX_SBV_SCOPE')) {
 }
 if (!defined('RX_SBV_MAX_BODY')) {
     define('RX_SBV_MAX_BODY', 65536);
+}
+if (!defined('RX_SBV_AUTO_CLOCK_TOLERANCE_MS')) {
+    define('RX_SBV_AUTO_CLOCK_TOLERANCE_MS', 5000);
 }
 if (!defined('RX_SBV_SUGGEST_RANGE_DEFAULT_TOMAN')) {
     define('RX_SBV_SUGGEST_RANGE_DEFAULT_TOMAN', 1000);

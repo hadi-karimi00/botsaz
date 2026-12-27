@@ -531,13 +531,15 @@ try {
         category TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
         Description_os TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
         app_title varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
-        app_link TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci)
+        app_link TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
+        link_buttons TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci)
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci");
         $stmt->execute();
     } else {
         \Faoxima\Core\Database\Db::addFieldToTable("help", "category", null, "TEXT");
         \Faoxima\Core\Database\Db::addFieldToTable("help", "app_title", null, "VARCHAR(255)");
         \Faoxima\Core\Database\Db::addFieldToTable("help", "app_link", null, "TEXT");
+        \Faoxima\Core\Database\Db::addFieldToTable("help", "link_buttons", null, "TEXT");
     }
 } catch (Exception $e) {
     error_log('[panels] ' . $e->getMessage());
@@ -565,7 +567,6 @@ try {
         'remove_volume' => false,
         'test' => false,
         'on_hold' => false,
-        'uptime_node' => false,
         'uptime_panel' => false,
     ));
     $keyboardmain = '{"keyboard":[[{"text":"text_sell"},{"text":"text_extend"}],[{"text":"text_usertest"},{"text":"text_wheel_luck"}],[{"text":"text_Purchased_services"},{"text":"accountwallet"}],[{"text":"text_affiliates"},{"text":"text_Tariff_list"}],[{"text":"text_support"},{"text":"text_help"}]]}';
@@ -585,6 +586,8 @@ try {
         PublicLog_VolumeTopup varchar(20)  NULL,
         PublicLog_TimeExtra varchar(20)  NULL,
         PublicLog_WalletDeposit varchar(20)  NULL,
+        PublicLog_Footer_Status varchar(20)  NULL,
+        PublicLog_Footer_Text TEXT  NULL,
         limit_usertest_all varchar(600)  NULL,
         affiliatesstatus varchar(600)  NULL,
         affiliatespercentage varchar(600)  NULL,
@@ -769,6 +772,8 @@ try {
         \Faoxima\Core\Database\Db::addFieldToTable("setting", "PublicLog_VolumeTopup", "1", "VARCHAR(20)");
         \Faoxima\Core\Database\Db::addFieldToTable("setting", "PublicLog_TimeExtra", "1", "VARCHAR(20)");
         \Faoxima\Core\Database\Db::addFieldToTable("setting", "PublicLog_WalletDeposit", "0", "VARCHAR(20)");
+        \Faoxima\Core\Database\Db::addFieldToTable("setting", "PublicLog_Footer_Status", "0", "VARCHAR(20)");
+        \Faoxima\Core\Database\Db::addFieldToTable("setting", "PublicLog_Footer_Text", null, "TEXT");
     }
 } catch (Exception $e) {
     error_log('[panels] ' . $e->getMessage());
@@ -904,6 +909,7 @@ try {
         datelogin TEXT NULL,
         proxies TEXT NULL,
         inbounds TEXT NULL,
+        zagros_core_access TEXT NULL,
         subvip varchar(60) NULL,
         changeloc varchar(60) NULL,
         on_hold_test varchar(60) NOT NULL,
@@ -963,6 +969,7 @@ try {
         \Faoxima\Core\Database\Db::addFieldToTable("marzban_panel", "version_panel", "0", "VARCHAR(60)");
         \Faoxima\Core\Database\Db::addFieldToTable("marzban_panel", "proxies", null, "TEXT");
         \Faoxima\Core\Database\Db::addFieldToTable("marzban_panel", "inbounds", null, "TEXT");
+        \Faoxima\Core\Database\Db::addFieldToTable("marzban_panel", "zagros_core_access", null, "TEXT");
         \Faoxima\Core\Database\Db::addFieldToTable("marzban_panel", "api_key", null, "VARCHAR(500)");
         $pasarguardAuthModeColumnExisted = rxTableColumnExists($connect, "marzban_panel", "pasarguard_auth_mode");
         \Faoxima\Core\Database\Db::addFieldToTable("marzban_panel", "pasarguard_auth_mode", "api_key", "VARCHAR(20)");
@@ -1124,6 +1131,40 @@ try {
 }
 
 try {
+    $connect->query("CREATE TABLE IF NOT EXISTS panel_connector (
+        code_panel VARCHAR(100) NOT NULL PRIMARY KEY,
+        default_plan VARCHAR(128) NULL,
+        health_json MEDIUMTEXT NULL,
+        checked_at INT UNSIGNED NOT NULL DEFAULT 0,
+        key_hint VARCHAR(16) NULL,
+        key_changed_at INT UNSIGNED NOT NULL DEFAULT 0,
+        updated_at INT UNSIGNED NOT NULL DEFAULT 0
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $connect->query("CREATE TABLE IF NOT EXISTS panel_connector_services (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        code_panel VARCHAR(100) NOT NULL,
+        username VARCHAR(191) NOT NULL,
+        service_id VARCHAR(64) NOT NULL,
+        id_invoice VARCHAR(191) NULL,
+        plan_id VARCHAR(128) NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'pending',
+        create_payload MEDIUMTEXT NULL,
+        pending_op MEDIUMTEXT NULL,
+        configs_cache MEDIUMTEXT NULL,
+        configs_at INT UNSIGNED NOT NULL DEFAULT 0,
+        remote_state MEDIUMTEXT NULL,
+        last_error VARCHAR(191) NULL,
+        created_at INT UNSIGNED NOT NULL DEFAULT 0,
+        updated_at INT UNSIGNED NOT NULL DEFAULT 0,
+        UNIQUE KEY uq_connector_service (code_panel, username),
+        UNIQUE KEY uq_connector_remote (code_panel, service_id),
+        KEY idx_connector_status (code_panel, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+} catch (Exception $e) {
+    error_log('[panel-connector-migrate] ' . $e->getMessage());
+}
+
+try {
     $connect->query("CREATE TABLE IF NOT EXISTS fx_rate_cache (
         pair VARCHAR(20) NOT NULL PRIMARY KEY,
         rate DECIMAL(18,4) NOT NULL,
@@ -1270,13 +1311,18 @@ try {
         one_buy_status varchar(20) NOT NULL,
         inbounds TEXT NULL,
         proxies TEXT NULL,
+        zagros_core_access TEXT NULL,
         category varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
         position INT(11) NOT NULL DEFAULT 0,
         hide_panel TEXT  NOT NULL,
         ip_limit varchar(20) NOT NULL DEFAULT '0',
         hwid_limit varchar(20) NOT NULL DEFAULT '0',
+        bw_download_mbps varchar(20) NOT NULL DEFAULT '0',
+        bw_upload_mbps varchar(20) NOT NULL DEFAULT '0',
         symbolic_limit_enabled varchar(20) NOT NULL DEFAULT '0',
-        symbolic_limit_users varchar(20) NOT NULL DEFAULT '0')
+        symbolic_limit_users varchar(20) NOT NULL DEFAULT '0',
+        discount_percent TINYINT UNSIGNED NOT NULL DEFAULT 0,
+        discount_updated_at INT UNSIGNED NOT NULL DEFAULT 0)
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci");
         if (!$result) {
             error_log("[table.php] table product: " . mysqli_error($connect));
@@ -1285,6 +1331,7 @@ try {
         \Faoxima\Core\Database\Db::addFieldToTable("product", "one_buy_status", "0", "VARCHAR(20)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "Location", null, "VARCHAR(200)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "inbounds", null, "TEXT");
+        \Faoxima\Core\Database\Db::addFieldToTable("product", "zagros_core_access", null, "TEXT");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "proxies", null, "TEXT");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "category", null, "varchar(200)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "note", '', "TEXT");
@@ -1295,8 +1342,12 @@ try {
         \Faoxima\Core\Database\Db::addFieldToTable("product", "position", "0", "INT(11)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "ip_limit", "0", "VARCHAR(20)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "hwid_limit", "0", "VARCHAR(20)");
+        \Faoxima\Core\Database\Db::addFieldToTable("product", "bw_download_mbps", "0", "VARCHAR(20)");
+        \Faoxima\Core\Database\Db::addFieldToTable("product", "bw_upload_mbps", "0", "VARCHAR(20)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "symbolic_limit_enabled", "0", "VARCHAR(20)");
         \Faoxima\Core\Database\Db::addFieldToTable("product", "symbolic_limit_users", "0", "VARCHAR(20)");
+        \Faoxima\Core\Database\Db::addFieldToTable("product", "discount_percent", null, "TINYINT UNSIGNED NOT NULL DEFAULT 0");
+        \Faoxima\Core\Database\Db::addFieldToTable("product", "discount_updated_at", null, "INT UNSIGNED NOT NULL DEFAULT 0");
         $__prodLocCol = $connect->query("SHOW FULL COLUMNS FROM product LIKE 'Location'");
         $__prodLocRow = $__prodLocCol ? $__prodLocCol->fetch_assoc() : null;
         if ($__prodLocRow && strpos((string)($__prodLocRow['Type'] ?? ''), '500') === false) {
@@ -1654,6 +1705,17 @@ try {
 🗒 یادداشت محصول : {note}
 💵 موجودی کیف پول شما : {userBalance}
 
+🏷 قیمت پایه <del>{base_price} تومان</del> · 🔥 تخفیف ویژه {discount_percent}٪
+💰 سفارش شما آماده پرداخت است";
+    $text_invoice_previous = "📇 پیش فاکتور شما:
+👤 نام کاربری:  {username}
+🔐 نام سرویس: {name_product}
+📆 مدت اعتبار: {Service_time} روز
+💶 قیمت:  {price} تومان
+👥 حجم اکانت: {Volume} گیگ
+🗒 یادداشت محصول : {note}
+💵 موجودی کیف پول شما : {userBalance}
+
 💰 سفارش شما آماده پرداخت است";
     $text_account_info = "
 🗂 اطلاعات حساب کاربری شما :
@@ -1805,6 +1867,7 @@ try {
         ['blupal', '💙 بلوپال'],
         ['variza', '💳 واریزا'],
         ['abangateway', '💳 آبان گیت وی'],
+        ['residesh', '💳 رسیدش'],
         ['atlaspay', '🌐 اطلس‌پی'],
         ['tetrapay', '🔷 تتراپی'],
         ['textafterpay', $textafterpay],
@@ -1824,6 +1887,7 @@ try {
         ['text_extend', '♻️ تمدید سرویس'],
         ['text_wgdashboard', $text_wgdashboard],
         ['text_miniapp_button', '🚀 Open Mini App'],
+        ['text_custom_menu', '🧩 منوی سفارشی'],
         ['miniapp_suggest_1', "کاربر گرامی، برای خرید، تمدید و مدیریت سرویس‌های خود لطفاً از مینی‌اپ اختصاصی ربات استفاده کنید.\n\n✨ مزایای استفاده از مینی‌اپ:\n• رابط کاربری مدرن و بسیار ساده\n• سرعت بسیار بالا در خرید و تحویل سرویس\n• مدیریت کامل و لحظه‌ای اکانت‌ها\n• پرداخت امن و آسان\n\n👇 جهت ورود روی دکمه زیر کلیک کنید:"],
         ['dyn_errors_verification_failed', '❌ خطایی در تایید انجام شده است لطفا مراحل پرداخت را مجددا انجام دهید'],
         ['dyn_errors_restart_process', '❌ مراحل خرید را مجددا از اول انجام دهید'],
@@ -2155,6 +2219,8 @@ try {
         ['dyn_uptime_xray_stopped_tpl', '🚨 Xray روی پنل «{panel_name}» متوقف شده است؛ کاربران این پنل قطع هستند.'],
         ['dyn_uptime_xray_restored_tpl', '✅ Xray روی پنل «{panel_name}» دوباره فعال شد.'],
         ['dyn_uptime_panel_not_connected_tpl', '🚨 ادمین عزیز پنل با اسم <code>{panel_name}</code> متصل نیست.'],
+        ['dyn_uptime_panel_failure_tpl', "🚨 <b>خطا در سلامت پنل</b>\n\n🖥 پنل: <code>{panel_name}</code>\n⚠️ نوع خطا: <b>{category}</b>\n📝 خلاصه: {summary}\n\nتا زمان رفع مشکل یا تغییر نوع خطا، این هشدار دوباره ارسال نمی‌شود."],
+        ['dyn_uptime_panel_recovered_tpl', "✅ <b>پنل دوباره سالم شد</b>\n\n🖥 پنل: <code>{panel_name}</code>\nخطای قبلی: {previous_category}"],
         ['dyn_panel_tickets_continue_in_miniapp_btn', '🚀 ادامه گفتگو در مینی‌اپ'],
         ['dyn_panel_tickets_miniapp_only_note', "\n\n⚠️ ادامه گفتگو فقط از طریق مینی‌اپ امکان‌پذیر است."],
         ['dyn_panel_tickets_reply_btn', '💬 پاسخ'],
@@ -2245,6 +2311,11 @@ try {
             // clobbering an admin's customised, non-empty text.
             $connect->query("UPDATE textbot SET text = '$textEsc' WHERE id_text = '$idEsc' AND (text IS NULL OR text = '')");
         }
+        $rxInvoiceNewEsc = $connect->real_escape_string($text_invoice);
+        $rxInvoiceOldEsc = $connect->real_escape_string($text_invoice_previous);
+        $connect->query("UPDATE textbot SET text = '$rxInvoiceNewEsc' WHERE id_text = 'text_pishinvoice' AND text = '$rxInvoiceOldEsc'");
+        \Faoxima\Orders\Discounts\ProductDiscount::upgradeInvoiceTemplate($pdo);
+        \Faoxima\Orders\Discounts\AutoDiscountRules::ensureSchema($pdo);
         $rxRialDefaults = [
             'iranpay1' => ['ریالی سوم', ['💸 درگاه  پرداخت ریالی', '💸 درگاه پرداخت ریالی', '💸 درگاه  پرداخت ریالی سوم', '💸 درگاه پرداخت ریالی سوم']],
             'iranpay2' => ['ترونادو', ['💸 درگاه  پرداخت ریالی دوم', '💸 درگاه پرداخت ریالی دوم', '💸 درگاه  پرداخت ریالی']],
@@ -2324,6 +2395,22 @@ try {
             $connect->query("INSERT IGNORE INTO textbot (id_text, text) VALUES ('$idEsc', '$textEsc')");
             $connect->query("UPDATE textbot SET text = '$textEsc' WHERE id_text = '$idEsc' AND (text IS NULL OR text = '')");
         }
+        $rxPlanSelectPrevious = [
+            'Service-select' => "🛍️ لطفاً سرویسی که می‌خواهید خریداری کنید را انتخاب کنید!\n📂 دسته‌بندی: {category} | 🖥 پنل: {panel}",
+            'Service-select-no-category' => "🛍️ لطفاً سرویسی که می‌خواهید خریداری کنید را انتخاب کنید!\n🖥 پنل: {panel}",
+            'Service-select-first' => "🛍️ لطفاً سرویسی که می‌خواهید خریداری کنید را انتخاب کنید!\n📂 دسته‌بندی: {category} | 🖥 پنل: {panel}",
+            'Service-select-first-no-category' => "🛍️ لطفاً سرویسی که می‌خواهید خریداری کنید را انتخاب کنید!\n🖥 پنل: {panel}",
+        ];
+        foreach ($rxPlanSelectPrevious as $rxPlanKey => $rxPlanOld) {
+            $rxPlanNew = $jsonTextFa['users']['sell'][$rxPlanKey] ?? null;
+            if (!is_string($rxPlanNew) || $rxPlanNew === $rxPlanOld) {
+                continue;
+            }
+            $rxPlanIdEsc = $connect->real_escape_string('jsontext.users.sell.' . $rxPlanKey);
+            $rxPlanNewEsc = $connect->real_escape_string($rxPlanNew);
+            $rxPlanOldEsc = $connect->real_escape_string($rxPlanOld);
+            $connect->query("UPDATE textbot SET text = '$rxPlanNewEsc' WHERE id_text = '$rxPlanIdEsc' AND text = '$rxPlanOldEsc'");
+        }
     }
 } catch (Exception $e) {
     error_log('[panels] ' . $e->getMessage());
@@ -2395,6 +2482,8 @@ try {
         ['autoconfirmcart', 'offauto'],
         ['sbv_status', 'off'],
         ['sbv_lifetime_min', '30'],
+        ['sbv_receipt_status', 'on'],
+        ['sbv_receipt_delay_min', '10'],
         ['cashbacknowpayment', '0'],
         ['statusstar', '0'],
         ['statusnowpayment', '0'],
@@ -2456,6 +2545,13 @@ try {
         ['minbalanceabangateway', $main],
         ['maxbalanceabangateway', $max],
         ['helpabangateway', '2'],
+        ['statusresidesh', 'offresidesh'],
+        ['urlresidesh', ''],
+        ['apiresidesh', ''],
+        ['chashbackresidesh', '0'],
+        ['minbalanceresidesh', $main],
+        ['maxbalanceresidesh', $max],
+        ['helpresidesh', '2'],
         ['statusatlaspay', 'offatlaspay'],
         ['apiatlaspay', ''],
         ['chashbackatlaspay', '0'],
@@ -2473,6 +2569,7 @@ try {
         ['chashbackblupal_target', 'all'],
         ['chashbackvariza_target', 'all'],
         ['chashbackabangateway_target', 'all'],
+        ['chashbackresidesh_target', 'all'],
         ['chashbackatlaspay_target', 'all'],
         ['chashbackzarinpal_target', 'all'],
         ['chashbackplisio_target', 'all'],
@@ -2641,6 +2738,7 @@ try {
         $rx_addcol('invoice', 'discount_code', "VARCHAR(200) NULL");
         $rx_addcol('invoice', 'discount_amount', "VARCHAR(200) NOT NULL DEFAULT '0'");
         $rx_addcol('invoice', 'price_before_discount', "VARCHAR(200) NULL");
+        $rx_addcol('invoice', 'product_discount_percent', "TINYINT UNSIGNED NOT NULL DEFAULT 0");
         $connect->query("UPDATE invoice SET discount_amount = '0' WHERE discount_amount IS NULL OR discount_amount = ''");
         $chkIdx = $connect->query("SHOW INDEX FROM `invoice` WHERE Key_name = 'idx_invoice_discount_code'");
         if ($chkIdx && mysqli_num_rows($chkIdx) == 0) {
@@ -3564,6 +3662,7 @@ try {
     rxSafeAddColumn($connect, "Payment_report", "crypto_network",         "VARCHAR(20) NULL");
     rxSafeAddColumn($connect, "Payment_report", "crypto_amount",          "DECIMAL(30,9) NULL");
     rxSafeAddColumn($connect, "Payment_report", "crypto_wallet_to",       "VARCHAR(255) NULL");
+    rxSafeAddColumn($connect, "Payment_report", "crypto_wallet_memo",     "VARCHAR(255) NULL");
     rxSafeAddColumn($connect, "Payment_report", "crypto_tx_hash",         "VARCHAR(255) NULL");
     rxSafeAddColumn($connect, "Payment_report", "crypto_hash_at",         "BIGINT NULL");
     rxSafeAddColumn($connect, "Payment_report", "crypto_check_count",     "INT NOT NULL DEFAULT 0");
@@ -3573,7 +3672,9 @@ try {
     rxSafeAddColumn($connect, "Payment_report", "crypto_rate_irt",        "DECIMAL(20,4) NULL");
     rxSafeAddColumn($connect, "Payment_report", "tracking_code",           "VARCHAR(100) NULL");
     rxSafeAddColumn($connect, "Payment_report", "source",                 "VARCHAR(20) NULL");
+    rxSafeAddColumn($connect, "Payment_report", "card_destination",       "TEXT NULL");
     rxSafeAddColumn($connect, "Payment_report", "tronado_payment_url",    "VARCHAR(500) NULL");
+    rxSafeAddColumn($connect, "Payment_report", "checkout_payment_url", "TEXT NULL");
     rxSafeAddColumn($connect, "Payment_report", "tonpay_invoice_id",      "VARCHAR(64) NULL");
     rxSafeAddColumn($connect, "Payment_report", "tonpay_invoice_url",     "VARCHAR(500) NULL");
     rxSafeAddColumn($connect, "Payment_report", "tonpay_web_invoice_url", "VARCHAR(500) NULL");
@@ -3655,6 +3756,7 @@ try {
     rxSafeAddColumn($connect, "Payment_report", "tronado_review_reason", "VARCHAR(255) NULL");
     rxSafeAddColumn($connect, "Payment_report", "tronado_paid_toman", "BIGINT NULL");
     rxSafeAddColumn($connect, "Payment_report", "stars_amount", "INT NULL");
+    rxSafeAddColumn($connect, "Payment_report", "stars_invoice_url", "VARCHAR(500) NULL");
     $connect->query("CREATE TABLE IF NOT EXISTS tronado_dispute_event (
         id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
         dispute_id BIGINT NOT NULL,
@@ -3772,6 +3874,71 @@ try {
     }
 
     try {
+        rxSafeAddColumn($connect, "Payment_report", "crypto_verify_mode",     "VARCHAR(8) NULL");
+        rxSafeAddColumn($connect, "Payment_report", "crypto_amount_atomic",   "VARCHAR(40) NULL");
+        rxSafeAddColumn($connect, "Payment_report", "crypto_created_at",      "BIGINT NULL");
+        rxSafeAddColumn($connect, "Payment_report", "crypto_expires_at",      "BIGINT NULL");
+        rxSafeAddColumn($connect, "Payment_report", "crypto_closed_at",       "BIGINT NULL");
+        rxSafeAddColumn($connect, "Payment_report", "crypto_last_check_at",   "BIGINT NULL");
+        $haveMatchIdx = $connect->query("SHOW INDEX FROM Payment_report WHERE Key_name = 'idx_pr_crypto_match'");
+        if ($haveMatchIdx && $haveMatchIdx->num_rows === 0) {
+            $connect->query("ALTER TABLE Payment_report ADD INDEX idx_pr_crypto_match (crypto_verify_mode, crypto_currency, crypto_amount_atomic)");
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] Payment_report crypto verification columns: ' . $e->getMessage());
+    }
+
+    try {
+        $connect->query("CREATE TABLE IF NOT EXISTS crypto_tx_claims (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            tx_hash VARCHAR(100) NOT NULL,
+            currency VARCHAR(20) NOT NULL,
+            network VARCHAR(20) NOT NULL,
+            wallet_to VARCHAR(255) NOT NULL,
+            amount_atomic VARCHAR(40) NOT NULL,
+            sender_address VARCHAR(255) NULL,
+            transfers TEXT NULL,
+            tx_time BIGINT NOT NULL DEFAULT 0,
+            state VARCHAR(16) NOT NULL DEFAULT 'verified',
+            order_id VARCHAR(64) NULL,
+            decision VARCHAR(20) NULL,
+            decided_by VARCHAR(64) NULL,
+            decided_by_name VARCHAR(100) NULL,
+            decided_at BIGINT NULL,
+            report_targets TEXT NULL,
+            created_at BIGINT NOT NULL DEFAULT 0,
+            updated_at BIGINT NOT NULL DEFAULT 0,
+            UNIQUE KEY uniq_ctc_currency_hash (currency, tx_hash),
+            INDEX idx_ctc_state (state),
+            INDEX idx_ctc_order (order_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    } catch (Throwable $e) {
+        error_log('[table.php] crypto_tx_claims create: ' . $e->getMessage());
+    }
+
+    try {
+        $connect->query("CREATE TABLE IF NOT EXISTS crypto_hash_submissions (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+            order_id VARCHAR(64) NOT NULL,
+            id_user VARCHAR(64) NOT NULL,
+            tx_hash VARCHAR(100) NOT NULL,
+            canonical_hash VARCHAR(100) NULL,
+            source VARCHAR(12) NOT NULL DEFAULT 'bot',
+            state VARCHAR(16) NOT NULL DEFAULT 'pending',
+            last_reason VARCHAR(80) NULL,
+            check_count INT NOT NULL DEFAULT 0,
+            submitted_at BIGINT NOT NULL DEFAULT 0,
+            last_checked_at BIGINT NULL,
+            UNIQUE KEY uniq_chs_order_hash (order_id, tx_hash),
+            INDEX idx_chs_state (state, last_checked_at),
+            INDEX idx_chs_hash (tx_hash),
+            INDEX idx_chs_canonical (canonical_hash)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    } catch (Throwable $e) {
+        error_log('[table.php] crypto_hash_submissions create: ' . $e->getMessage());
+    }
+
+    try {
         $rxWalletHasPdo = isset($pdo) && $pdo instanceof PDO;
         if ($rxWalletHasPdo && method_exists(\Faoxima\Payments\Fulfillment\FulfillmentRuntime::class, 'rx_pf_wallet_ready')) {
             if (!\Faoxima\Payments\Fulfillment\FulfillmentRuntime::rx_pf_wallet_ready()) {
@@ -3834,12 +4001,25 @@ try {
     }
 
     try {
+        if (is_callable([\Faoxima\Payments\Recovery\RecoveryStore::class, 'ddl'])) {
+            $connect->query(\Faoxima\Payments\Recovery\RecoveryStore::ddl());
+            rxSafeAddColumn($connect, "Payment_report", "fulfillment_recovery", "TINYINT NULL");
+            $connect->query(\Faoxima\Payments\Recovery\RecoveryStore::cutoffSql(\Faoxima\Payments\Recovery\RecoveryStore::PAYMENT_CUTOFF_KEY, 'Payment_report'));
+            $connect->query(\Faoxima\Payments\Recovery\RecoveryStore::cutoffSql(\Faoxima\Payments\Recovery\RecoveryStore::WALLET_CUTOFF_KEY, 'service_other'));
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] fulfillment_recovery create: ' . $e->getMessage());
+    }
+
+    try {
         if (is_callable([\Faoxima\Payments\Receipts\Settings::class, 'ddl'])) {
             foreach (\Faoxima\Payments\Receipts\Settings::ddl() as $sbvTable => $sbvDdl) {
                 if (!$connect->query($sbvDdl)) {
                     error_log('[table.php] ' . $sbvTable . ' create: ' . mysqli_error($connect));
                 }
             }
+            rxSafeAddColumn($connect, "card_sms_payment", "created_at_ms", "BIGINT UNSIGNED NULL");
+            rxSafeAddColumn($connect, "card_sms_deposit", "scope", "VARCHAR(32) NOT NULL DEFAULT 'global'");
         }
     } catch (Throwable $e) {
         error_log('[table.php] card_sms tables create: ' . $e->getMessage());
@@ -4040,6 +4220,12 @@ try {
 }
 
 try {
+    \Faoxima\Telegram\Media\BannerSections::ensureTable($pdo);
+} catch (Throwable $e) {
+    file_put_contents('error_log', '[table.php banner_section table] ' . $e->getMessage() . "\n", FILE_APPEND);
+}
+
+try {
     \Faoxima\Core\Database\Db::addFieldToTable("setting", "start_media_status", "0", "VARCHAR(20) NULL DEFAULT '0'");
     \Faoxima\Core\Database\Db::addFieldToTable("setting", "start_media_type", "", "VARCHAR(32) NULL DEFAULT ''");
     \Faoxima\Core\Database\Db::addFieldToTable("setting", "start_media_file_id", "", "VARCHAR(512) NULL DEFAULT ''");
@@ -4060,6 +4246,26 @@ try {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 } catch (Exception $e) {
     file_put_contents('error_log', '[table.php section media table] ' . $e->getMessage() . "\n", FILE_APPEND);
+}
+
+try {
+    \Faoxima\Telegram\Media\EventMedia::ensureTable($pdo);
+} catch (Exception $e) {
+    file_put_contents('error_log', '[table.php event media claim table] ' . $e->getMessage() . "\n", FILE_APPEND);
+}
+
+try {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS reaction_targets (
+        chat_id BIGINT NOT NULL,
+        message_id BIGINT NOT NULL,
+        section VARCHAR(32) NOT NULL,
+        reaction VARCHAR(255) NOT NULL,
+        updated_at INT UNSIGNED NOT NULL,
+        PRIMARY KEY (chat_id, message_id),
+        KEY idx_reaction_targets_updated (updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+} catch (Exception $e) {
+    file_put_contents('error_log', '[table.php reaction targets table] ' . $e->getMessage() . "\n", FILE_APPEND);
 }
 
 try {
@@ -4129,6 +4335,49 @@ $pdo->exec("INSERT INTO auto_file_delivery_queue (id_invoice, id_user, next_atte
 try {
     $connect->query("DELETE FROM textbot WHERE id_text IN ('miniapp_suggest_2','miniapp_suggest_3','miniapp_suggest_4')");
 } catch (Exception $e) {}
+
+try {
+    $rxRetiredCronStmt = $pdo->query("SELECT cron_status FROM setting LIMIT 1");
+    $rxRetiredCronRaw = $rxRetiredCronStmt ? $rxRetiredCronStmt->fetchColumn() : false;
+    if (is_string($rxRetiredCronRaw)) {
+        $rxRetiredCron = json_decode($rxRetiredCronRaw, true);
+        if (is_array($rxRetiredCron) && array_key_exists('uptime_node', $rxRetiredCron)) {
+            unset($rxRetiredCron['uptime_node']);
+            \Faoxima\Core\Database\Db::update('setting', 'cron_status', json_encode($rxRetiredCron, JSON_UNESCAPED_UNICODE));
+        }
+    }
+} catch (Throwable $e) {
+    error_log('[table.php retired uptime_node cron_status] ' . $e->getMessage());
+}
+
+foreach (['cron_runtime_state', 'cron_task_state'] as $rxRetiredCronTable) {
+    try {
+        $pdo->exec("DELETE FROM {$rxRetiredCronTable} WHERE job_key = 'uptime_node'");
+    } catch (Throwable $e) {
+        error_log('[table.php retired uptime_node ' . $rxRetiredCronTable . '] ' . $e->getMessage());
+    }
+}
+
+try {
+    \Faoxima\Cron\Monitoring\PanelHealthStore::ensureTable($pdo);
+} catch (Throwable $e) {
+    error_log('[table.php panel_health_state] ' . $e->getMessage());
+}
+
+try {
+    \Faoxima\Services\Panels\Proxy\ProxyProfileStore::ensureTables($pdo);
+} catch (Throwable $e) {
+    error_log('[table.php panel_proxy] ' . $e->getMessage());
+}
+
+try {
+    $pdo->exec("UPDATE user SET step = 'home' WHERE step IN ('getusage_coefficient','getnamenode','getipnodeset')");
+    if (method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCache')) {
+        \Faoxima\Core\Database\SelectCache::clearSelectCache('user');
+    }
+} catch (Throwable $e) {
+    error_log('[table.php retired marzban node steps] ' . $e->getMessage());
+}
 
 
 
@@ -4286,6 +4535,50 @@ try {
     }
 } catch (Throwable $e) {
     file_put_contents('error_log', '[table.php textbot temp tables] ' . $e->getMessage() . "\n", FILE_APPEND);
+}
+
+try {
+    foreach (\Faoxima\Payments\Gateways\CustomGateway\Store::ddl() as $rxCustomGatewayDdl) {
+        $pdo->exec($rxCustomGatewayDdl);
+    }
+} catch (Throwable $e) {
+    file_put_contents('error_log', '[table.php custom payment gateway] ' . $e->getMessage() . "\n", FILE_APPEND);
+}
+
+$rxRouteIntentSchemaError = '';
+try {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS route_intent (
+        id_user VARCHAR(32) NOT NULL,
+        kind VARCHAR(16) NOT NULL,
+        ref VARCHAR(12) NOT NULL DEFAULT '',
+        payload VARCHAR(64) NOT NULL,
+        stage VARCHAR(16) NOT NULL DEFAULT '',
+        extra VARCHAR(255) NOT NULL DEFAULT '',
+        created_at INT UNSIGNED NOT NULL,
+        expires_at INT UNSIGNED NOT NULL DEFAULT 0,
+        PRIMARY KEY (id_user, kind),
+        KEY idx_route_intent_expires (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    foreach (['ref' => "VARCHAR(12) NOT NULL DEFAULT ''", 'stage' => "VARCHAR(16) NOT NULL DEFAULT ''", 'expires_at' => 'INT UNSIGNED NOT NULL DEFAULT 0'] as $rxRouteColumn => $rxRouteDefinition) {
+        if (!rxTableColumnExists($connect, 'route_intent', $rxRouteColumn)) {
+            $pdo->exec("ALTER TABLE route_intent ADD COLUMN {$rxRouteColumn} {$rxRouteDefinition}");
+        }
+    }
+    $rxRouteIntentKey = $pdo->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'route_intent' AND INDEX_NAME = 'PRIMARY' AND NON_UNIQUE = 0")->fetchColumn();
+    $rxRouteIntentColumns = $pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'route_intent'")->fetchAll(PDO::FETCH_COLUMN);
+    $rxRouteIntentMissing = array_diff(['id_user', 'kind', 'ref', 'payload', 'stage', 'extra', 'created_at', 'expires_at'], array_map('strtolower', array_map('strval', $rxRouteIntentColumns)));
+    if ($rxRouteIntentMissing !== []) {
+        $rxRouteIntentSchemaError = 'missing columns: ' . implode(', ', $rxRouteIntentMissing);
+    } elseif (strtolower((string) $rxRouteIntentKey) !== 'id_user,kind') {
+        $rxRouteIntentSchemaError = 'primary key must be (id_user, kind)';
+    }
+} catch (Throwable $e) {
+    $rxRouteIntentSchemaError = $e->getMessage();
+    file_put_contents('error_log', '[table.php route_intent] ' . $e->getMessage() . "\n", FILE_APPEND);
+}
+
+if (!empty($rxRouteIntentSchemaError)) {
+    throw new RuntimeException('route_intent upgrade failed: ' . $rxRouteIntentSchemaError);
 }
 
 if (!empty($rxWalletSchemaError)) {

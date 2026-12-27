@@ -32,8 +32,11 @@ final class PaymentMethodsHandler extends \Faoxima\Api\Handlers\BaseHandler
         $blupalActive   = $get('statusblupal');
         $varizaActive   = $get('statusvariza');
         $abangatewayActive = $get('statusabangateway');
+        $resideshActive = $get('statusresidesh');
         $abangatewayUrl    = trim((string) $get('urlabangateway'));
+        $resideshUrl    = trim((string) $get('urlresidesh'));
         $abangatewayKey    = trim((string) $get('apiabangateway'));
+        $resideshKey    = trim((string) $get('apiresidesh'));
         $atlaspayActive = $get('statusatlaspay');
         $plisio         = $get('nowpaymentstatus');
         $nowpayment     = $get('statusnowpayment');
@@ -64,6 +67,7 @@ final class PaymentMethodsHandler extends \Faoxima\Api\Handlers\BaseHandler
             'blupal'        => ['minbalanceblupal',        'maxbalanceblupal'],
             'variza'        => ['minbalancevariza',        'maxbalancevariza'],
             'abangateway'   => ['minbalanceabangateway',   'maxbalanceabangateway'],
+            'residesh'   => ['minbalanceresidesh',   'maxbalanceresidesh'],
             'atlaspay'      => ['minbalanceatlaspay',      'maxbalanceatlaspay'],
         ];
         $methodLimitsResolver = function (string $methodId) use ($perMethodKeys, $get, $minBalance, $maxBalance): array {
@@ -183,6 +187,14 @@ final class PaymentMethodsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'kind'  => 'form',
             ];
         }
+        if (\Faoxima\Payments\Gateways\Blufox\PaymentOrders::available(\Faoxima\Api\Runtime\Db::pdo())) {
+            $methods[] = [
+                'id'    => 'blufox',
+                'label' => \Faoxima\Payments\Gateways\Blufox\Settings::displayName(\Faoxima\Api\Runtime\Db::pdo()),
+                'icon'  => '🦊',
+                'kind'  => 'form',
+            ];
+        }
         if ($cubepayActive === 'oncubepay') {
             $methods[] = [
                 'id'    => 'cubepay',
@@ -232,6 +244,14 @@ final class PaymentMethodsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'kind'  => 'form',
             ];
         }
+        if ($resideshActive === 'onresidesh' && stripos($resideshUrl, 'https://') === 0 && $resideshKey !== '' && $resideshKey !== '0') {
+            $methods[] = [
+                'id'    => 'residesh',
+                'label' => $L('residesh', '💳 رسیدش'),
+                'icon'  => '💳',
+                'kind'  => 'form',
+            ];
+        }
         $cryptoOfflineStatus = method_exists(\Faoxima\Payments\Crypto\ManualCrypto::class, 'crypto_pay_setting')
             ? \Faoxima\Payments\Crypto\ManualCrypto::crypto_pay_setting('cryptocheck_status', 'offcrypto')
             : 'offcrypto';
@@ -262,6 +282,21 @@ final class PaymentMethodsHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
 
+        $customGatewayRanges = [];
+        foreach (\Faoxima\Payments\Gateways\CustomGateway\Checkout::enabledGateways(\Faoxima\Api\Runtime\Db::pdo(), (string) ($user['id'] ?? '')) as $customGateway) {
+            $customGatewayId = 'cgw_' . $customGateway['gateway_key'];
+            $customGatewayRanges[$customGatewayId] = \Faoxima\Payments\Gateways\CustomGateway\Checkout::range($customGateway['def']);
+            $methods[] = [
+                'id'    => $customGatewayId,
+                'label' => (string) $customGateway['def']['name'] . ((string) $customGateway['status'] === 'draft' ? ' (آزمایشی)' : ''),
+                'icon'  => '💳',
+                'kind'  => 'form',
+                'purposes' => array_values(\Faoxima\Payments\Gateways\CustomGateway\Checkout::purposes($customGateway['def'])),
+            ];
+        }
+
+        $methods = \Faoxima\Payments\GatewayOrder::sortMethods($methods);
+
         foreach ($methods as &$m) {
             $mid = (string)($m['id'] ?? '');
             if ($mid === '') continue;
@@ -272,6 +307,12 @@ final class PaymentMethodsHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
             if ($mid === 'tetraminator') {
                 [$mMin, $mMax] = \Faoxima\Payments\Gateways\Tetraminator\Client::amountRange(\Faoxima\Api\Runtime\Db::pdo());
+            }
+            if ($mid === 'blufox') {
+                [$mMin, $mMax] = \Faoxima\Payments\Gateways\Blufox\Settings::amountRange(\Faoxima\Api\Runtime\Db::pdo());
+            }
+            if (isset($customGatewayRanges[$mid])) {
+                [$mMin, $mMax] = $customGatewayRanges[$mid];
             }
             $m['min'] = $mMin;
             $m['max'] = $mMax;

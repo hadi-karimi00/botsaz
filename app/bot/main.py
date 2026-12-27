@@ -25,19 +25,19 @@ from aiogram.filters import CommandStart
 from aiogram.types import CallbackQuery, MenuButtonWebApp, Message, WebAppInfo
 from sqlalchemy import func, select
 
-from app.bot import admin
+from app.bot import admin, broadcast
 from app.bot import keyboards as kb
 from app.bot.rich import deliver
 from app.core.config import get_settings
 from app.core.crypto import decrypt, encrypt, fingerprint
-from app.db.models import Instance, Payment, Plan, Product, Referral, User
+from app.db.models import Instance, Payment, Plan, Product, Referral, Setting, Transaction, User
 from app.db.session import SessionFactory
 from app.provisioner.client import ProvisionerClient, ProvisionerError
 from app.services import instances as inst_svc
 from app.services import payments as pay_svc
 from app.services import provisioning, readiness
 from app.services import wallet as wallet_svc
-from app.services.pricing import get_setting, list_plans
+from app.services.pricing import CATALOG, get_setting, list_plans
 
 S = get_settings()
 TEXTS = yaml.safe_load((Path(__file__).resolve().parent / "texts_fa.yaml").read_text(encoding="utf-8"))
@@ -58,16 +58,16 @@ provisioner = ProvisionerClient()
 # ── state (Redis, TTL) ────────────────────────────────────────────────────────
 
 async def get_state(uid: int) -> dict | None:
-    raw = await redis_cli.get(f"botstate:{uid}")
+    raw = await redis_cli.get(f"botstate:irt:{uid}")
     return json.loads(raw) if raw else None
 
 
 async def set_state(uid: int, state: dict) -> None:
-    await redis_cli.set(f"botstate:{uid}", json.dumps(state), ex=900)
+    await redis_cli.set(f"botstate:irt:{uid}", json.dumps(state), ex=900)
 
 
 async def pop_state(uid: int, nonce: str, step: str = "confirm") -> dict | None:
-    key = f"botstate:{uid}"
+    key = f"botstate:irt:{uid}"
     async with redis_cli.pipeline() as pipe:
         await pipe.watch(key)
         raw = await pipe.get(key)
@@ -84,7 +84,7 @@ async def pop_state(uid: int, nonce: str, step: str = "confirm") -> dict | None:
 
 
 async def clear_state(uid: int) -> None:
-    await redis_cli.delete(f"botstate:{uid}")
+    await redis_cli.delete(f"botstate:irt:{uid}")
 
 
 # ── users ─────────────────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ async def ensure_user(uid: int, username: str | None, ref_by: int | None = None)
             if ref_by and ref_by != uid:
                 exists = (await session.execute(select(User.id).where(User.id == ref_by))).first()
                 valid_ref = ref_by if exists else None
-            user = User(id=uid, username=username, ref_by=valid_ref, balance_usd=Decimal("0"))
+            user = User(id=uid, username=username, ref_by=valid_ref, balance_toman=Decimal("0"))
             session.add(user)
             if valid_ref:
                 session.add(Referral(referrer_id=valid_ref, referred_id=uid))
@@ -111,7 +111,7 @@ async def ensure_user(uid: int, username: str | None, ref_by: int | None = None)
 # ── rendering helpers ─────────────────────────────────────────────────────────
 
 def fmt_money(d: Decimal) -> str:
-    return f"{d:.2f}" if d == d.quantize(Decimal("0.01")) else f"{d:.8f}".rstrip("0")
+    return f"{d:,.0f}"
 
 
 def fmt_dt(dt: datetime | None) -> str:
@@ -187,10 +187,23 @@ async def on_start(message: Message, bot: Bot) -> None:
         await owner_setup(bot, user.id)
 
 
-async def owner_setup(bot, uid):
-    errors = await readiness.inspect()
+async def setup_hidden(uid):
+    async with SessionFactory() as session:
+        return await get_setting(session, f"hide_setup:{uid}") == "1"
+
+
+async def owner_setup(bot, uid, errors=None):
+    if await setup_hidden(uid):
+        if errors:
+            await deliver(bot, uid, readiness.report(errors))
+        return
+    if errors is None:
+        errors = await readiness.inspect()
     text = readiness.owner_report(BOT_USERNAME, MINIAPP_URL, errors)
-    await deliver(bot, uid, text, kb.markup([[kb.btn_url("باز کردن BotFather", "https://t.me/BotFather")]]))
+    await deliver(bot, uid, text, kb.markup([
+        [kb.btn_url("باز کردن BotFather", "https://t.me/BotFather")],
+        [kb.btn_blue("دیگر نمایش نده", "admin:hide_setup")],
+    ]))
 
 
 async def _instance_label(session, inst: Instance) -> str:
@@ -257,6 +270,15 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
         if me.is_banned or not msg or msg.chat.id != uid:
             await answer(query)
             return
+        if data in ("admin:hide_setup", "admin:show_setup"):
+            admin.require_owner(uid)
+            hide = data == "admin:hide_setup"
+            async with SessionFactory.begin() as session:
+                await session.merge(Setting(key=f"hide_setup:{uid}", value="1" if hide else "0"))
+            await safe_edit(msg, "یادآوری مینی‌اپ خاموش شد." if hide else "یادآوری مینی‌اپ روشن شد.",
+                            kb.render_back_only(TEXTS, "admin:stats"))
+            await answer(query)
+            return
         if me.terms_accepted_at is None and data != "terms:accept":
             await show_terms(msg)
             await answer(query)
@@ -290,12 +312,15 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                 hourly = (await list_plans(session, pid, "hourly")) or [None]
                 trial = (await list_plans(session, pid, "trial")) or [None]
             text = TEXTS["product_card"].format(
-                title=product.title_fa, desc=product.desc_fa,
-                monthly_from=fmt_money(min(Decimal(p.price_usd) for p in monthly)) if monthly else "—",
-                hourly_rate=fmt_money(Decimal(hourly[0].hourly_price_usd)) if hourly[0] else "—",
-                trial_hours=trial[0].trial_hours if trial[0] else 6,
+                title=product.title_fa, desc=product.desc_fa, version=CATALOG[product.slug][1],
+                monthly_from=fmt_money(min(Decimal(p.price_toman) for p in monthly)) if monthly else "—",
+                hourly_rate=fmt_money(Decimal(hourly[0].hourly_price_toman)) if hourly[0] else "—",
+                trial_hours=f"{trial[0].trial_hours} ساعت (یک بار)" if trial[0] else "غیرفعال",
             )
-            await safe_edit(msg, text, kb.render_product_card(TEXTS, pid))
+            buttons = kb.render_product_card(TEXTS, pid, bool(trial[0]))
+            buttons.inline_keyboard.insert(-1, [kb.btn_url("کد منبع و مجوز",
+                f"https://github.com/hadi-karimi00/botsaz/tree/main/products/{product.slug}")])
+            await safe_edit(msg, text, buttons)
 
         elif data.startswith("trial:start:"):
             pid = int(data.split(":")[-1])
@@ -328,7 +353,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             pid = int(data.split(":")[-1])
             async with SessionFactory() as session:
                 plans = await list_plans(session, pid, "monthly")
-            items = [(p.id, p.months, fmt_money(Decimal(p.price_usd))) for p in plans]
+            items = [(p.id, p.months, fmt_money(Decimal(p.price_toman))) for p in plans]
             await safe_edit(msg, TEXTS["monthly_title"], kb.render_monthly_plans(TEXTS, items, pid))
 
         elif data.startswith("plan:pick:"):
@@ -369,7 +394,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             st = await get_state(uid) or {}
             st.update({"step": "await_token", "plan_id": plan.id, "mode": st.get("mode", "buy"), "product_id": pid})
             await set_state(uid, st)
-            rate = Decimal(plan.hourly_price_usd)
+            rate = Decimal(plan.hourly_price_toman)
             text = TEXTS["hourly_body"].format(rate=fmt_money(rate), min_hours=plan.min_balance_hours,
                                                 min_amount=fmt_money(rate * plan.min_balance_hours))
             await safe_edit(msg, text, kb.markup([[kb.btn_green(TEXTS["btn_continue"], "plan:hourly:go")],
@@ -480,7 +505,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                                                    [kb.btn_red(TEXTS["btn_back"], "menu:home")]]))
 
         elif data == "account:topup":
-            await safe_edit(msg, TEXTS["topup_title"], kb.render_topup_presets(TEXTS, ["5", "10", "20", "50"]))
+            await safe_edit(msg, TEXTS["topup_title"], kb.render_topup_presets(TEXTS, [str(x) for x in await topup_prices()]))
 
         elif data.startswith("topup:amt:"):
             amount = Decimal(data.split(":")[-1])
@@ -498,7 +523,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                     Instance.is_trial.is_(False), Instance.status != "failed"))).scalar()
                 from app.db.models import Transaction as Tx
 
-                comm = (await session.execute(select(func.coalesce(func.sum(Tx.amount_usd), 0)).where(
+                comm = (await session.execute(select(func.coalesce(func.sum(Tx.amount_toman), 0)).where(
                     Tx.user_id == uid, Tx.type == "referral_commission"))).scalar()
             text = TEXTS["referral_body"].format(
                 link=f"https://t.me/{BOT_USERNAME}?start={uid}" if BOT_USERNAME else str(uid),
@@ -518,6 +543,15 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             await answer(query, TEXTS["demo_soon"], alert=True)
             return
 
+        elif data.startswith("bc:"):
+            async with SessionFactory.begin() as session:
+                text, buttons, state = await broadcast.view(session, uid, data)
+            if state:
+                await set_state(uid, state)
+            else:
+                await clear_state(uid)
+            await safe_edit(msg, text, buttons)
+
         elif data in ("admin:health", "admin:webapp"):
             admin.require_owner(uid)
             await answer(query)
@@ -528,6 +562,9 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             if data == "admin:webapp" and "https" not in errors:
                 text = readiness.guide(BOT_USERNAME, MINIAPP_URL)
                 rows.insert(0, [kb.btn_url("باز کردن BotFather", "https://t.me/BotFather")])
+            hidden = await setup_hidden(uid)
+            rows.insert(-1, [kb.btn_blue("فعال کردن یادآوری" if hidden else "دیگر نمایش نده",
+                                         "admin:show_setup" if hidden else "admin:hide_setup")])
             await safe_edit(msg, text, kb.markup(rows))
             return
 
@@ -537,7 +574,15 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                 users = (await session.execute(select(func.count()).select_from(User))).scalar()
                 running = (await session.execute(select(func.count()).select_from(Instance).where(Instance.status == "running"))).scalar()
                 pending = (await session.execute(select(func.count()).select_from(Payment).where(Payment.status == "awaiting_approval"))).scalar()
+                blocked = await session.scalar(select(func.count(User.id)).where(User.is_banned.is_(True)))
+                credit = await session.scalar(select(func.sum(User.balance_toman)))
+                deposits = await session.scalar(select(func.sum(Payment.amount_toman)).where(Payment.status == "confirmed"))
+                sales = await session.scalar(select(func.sum(Transaction.amount_toman)).where(
+                    Transaction.type.in_(["purchase","renewal","hourly_charge","refund"])))
             text = TEXTS["admin_body"].format(users=users, running=running, pending=pending)
+            text += (f"\nکاربران مسدود: {blocked}\nاعتبار کاربران: {fmt_money(credit or 0)} تومان"
+                     f"\nشارژ تأییدشده: {fmt_money(deposits or 0)} تومان"
+                     f"\nفروش پس از بازپرداخت: {fmt_money(-(sales or 0))} تومان")
             await safe_edit(msg, text, kb.render_admin(TEXTS))
 
         elif data.startswith("admin:apply:"):
@@ -573,7 +618,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             pid = int(data.split(":")[-1])
             async with SessionFactory() as session:
                 p = (await session.execute(select(Payment).where(Payment.id == pid))).scalar_one()
-            text = TEXTS["admin_payment_notice"].format(payment_id=p.id, uid=p.user_id, amount=fmt_money(Decimal(p.amount_usd)))
+            text = TEXTS["admin_payment_notice"].format(payment_id=p.id, uid=p.user_id, amount=fmt_money(Decimal(p.amount_toman)))
             await safe_edit(msg, text, kb.render_payment_admin(TEXTS, pid))
 
         elif data.startswith(("payment:approve:", "payment:reject:")) and uid in S.owner_ids:
@@ -584,7 +629,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                         payment = await pay_svc.approve_manual(session, pid, uid)
                         done_text = TEXTS["payment_done_approved"]
                         user_notice = TEXTS["payment_approved_user"].format(
-                            payment_id=pid, amount=fmt_money(Decimal(payment.amount_usd)))
+                            payment_id=pid, amount=fmt_money(Decimal(payment.amount_toman)))
                     else:
                         payment = await pay_svc.reject_manual(session, pid, uid)
                         done_text = TEXTS["payment_done_rejected"]
@@ -609,11 +654,17 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
         await answer(query, TEXTS["generic_error"], alert=True)
 
 
+async def topup_prices():
+    async with SessionFactory() as session:
+        base = int(await get_setting(session, "preset", "199000"))
+    return [base * n for n in (1, 2, 3, 5)]
+
+
 async def _start_topup(client: Bot, message: Message, uid: int, amount: Decimal) -> None:
     async with SessionFactory() as session, session.begin():
-        lo = Decimal(await get_setting(session, "topup_min_usd", "1"))
-        hi = Decimal(await get_setting(session, "topup_max_usd", "500"))
-        if not amount.is_finite() or amount < lo or amount > hi or amount != amount.quantize(Decimal("0.00000001")):
+        lo = Decimal(await get_setting(session, "topup_min_toman", "10000"))
+        hi = Decimal(await get_setting(session, "topup_max_toman", "50000000"))
+        if not amount.is_finite() or amount < lo or amount > hi or amount != amount.quantize(Decimal("1")):
             await answer_text(client, message, TEXTS["amount_invalid"].format(min=lo, max=hi))
             return
         payment = await pay_svc.create_manual_topup(session, uid, amount)
@@ -702,6 +753,15 @@ async def on_private_text(message: Message, bot: Bot) -> None:
         return
     step = st.get("step")
 
+    if step == "campaign" and uid in S.owner_ids:
+        if message.media_group_id or not (message.text or message.photo or message.video or message.document or message.voice):
+            await deliver(client, uid, "یک پیام یا فایل تکی بفرست. آلبوم پشتیبانی نمی‌شود.")
+            return
+        await clear_state(uid)
+        text, buttons, _ = await broadcast.preview(client, message, uid, st)
+        await deliver(client, uid, text, buttons)
+        return
+
     if step == "admin_input" and message.text:
         try:
             async with SessionFactory() as session:
@@ -771,7 +831,7 @@ async def on_private_text(message: Message, bot: Bot) -> None:
         try:
             amount = Decimal(message.text.strip())
         except InvalidOperation:
-            await deliver(client, uid, TEXTS["amount_invalid"].format(min="1", max="500"))
+            await deliver(client, uid, TEXTS["amount_invalid"].format(min="10000", max="50000000"))
             return
         await _start_topup(client, message, uid, amount)
         return
@@ -793,7 +853,7 @@ async def on_private_text(message: Message, bot: Bot) -> None:
                 await clear_state(uid)
                 await deliver(client, uid, TEXTS["generic_error"])
                 return
-            amount = payment.amount_usd
+            amount = payment.amount_toman
         await clear_state(uid)
         await deliver(client, uid, TEXTS["receipt_received"])
         notice = TEXTS["admin_payment_notice"].format(payment_id=pid, uid=uid, amount=fmt_money(Decimal(amount)))
@@ -853,7 +913,11 @@ async def main() -> None:
                 )
             except Exception:
                 errors.append("menu")
-        await readiness.notify(readiness.owner_report(BOT_USERNAME, MINIAPP_URL, errors))
+        for owner in S.owner_ids:
+            try:
+                await owner_setup(bot, owner, errors)
+            except Exception:
+                await readiness.notify(readiness.report(errors), recipient=owner)
         if "redis" in errors or "postgres" in errors:
             raise SystemExit("Database or Redis unavailable")
         print(f"[sales-bot] starting @{BOT_USERNAME} mode={S.instance_mode}", flush=True)

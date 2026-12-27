@@ -138,7 +138,7 @@ final class ServiceMonitor
         if ($removalResult === null) {
             $this->rescheduleInvoiceCheck($invoice['id_invoice'], self::FAILED_CHECK_DELAY);
         }
-        if ($removalResult === false && !\Faoxima\Cron\Runtime\CronRuntime::rx_cron_time_up() && $data['panel']['inboundstatus'] == "oninbounddisable" && $data['panel']['type'] == "marzban") $this->active_inbound_expire($data['invoice'],  $data['userData'], $data['panel']);
+        if ($removalResult === false && !\Faoxima\Cron\Runtime\CronRuntime::rx_cron_time_up() && $data['panel']['inboundstatus'] == "oninbounddisable" && in_array($data['panel']['type'], ["marzban", "zagros"], true)) $this->active_inbound_expire($data['invoice'],  $data['userData'], $data['panel']);
     }
 
     private function rescheduleInvoiceCheck($invoiceId, int $delay): void
@@ -213,6 +213,9 @@ final class ServiceMonitor
             ]);
             $shouldNotify = !empty($user['status_cron'] ?? null);
             if (!$userDone) {
+                if ($shouldNotify) {
+                    \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::TRAFFIC_WARNING, $invoice['id_user'], (string) $invoice['id_invoice'] . ':' . $cycle, $invoice['bottype']);
+                }
                 $sent = $this->send_notifactions($invoice, $shouldNotify, $message, true, $invoice['bottype']);
                 if ($sent === 'confirmed') {
                     \Faoxima\Services\Fulfillment\DeliveryState::notificationDelivered($invoice['id_invoice'], 'volume', 'volume_cycle', $cycle);
@@ -284,7 +287,7 @@ final class ServiceMonitor
     {
         if (!in_array($userData['status'], ['limited', 'expired'])) return false;
         $panel = is_array($panelInfo) ? $panelInfo : \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $invoice['Service_location'], "select");
-        if (!in_array($panel['type'], ["marzban", "rebecca", "pasarguard"], true)) return false;
+        if (!in_array($panel['type'], ["marzban", "zagros", "rebecca", "pasarguard"], true)) return false;
         if ($userData['data_limit_reset'] != "no_reset") return false;
         if ($userData['status'] == "Unsuccessful") return false;
         if (in_array($userData['status'], ['Unknown', 'active', 'on_hold', 'disabled', 'expired'])) return false;
@@ -340,18 +343,28 @@ final class ServiceMonitor
     }
     private function active_inbound_expire($invoice, $userData, $panel_info)
     {
-        if ($invoice['uuid'] != null || $userData['data_limit_reset'] != "no_reset") return;
-        $inbound = explode("*", $panel_info['inbound_deactive']);
-        \Faoxima\Core\Database\Db::update("invoice", "uuid", json_encode($userData['uuid']), "id_invoice", $invoice['id_invoice']);
-        $proxies = [];
-        $proxies[$inbound[0]] = new stdClass();;
-        $inbounds[$inbound[0]][] = $inbound[1];
-        $configs  = array(
-            "proxies" => $proxies,
-            "inbounds" => $inbounds
-        );
-        $this->Panel->Modifyuser($invoice['username'], $panel_info['code_panel'], $configs);
+        if (!in_array($userData['status'] ?? '', ['limited', 'expired'], true)
+            || $invoice['uuid'] !== null || ($userData['data_limit_reset'] ?? '') !== 'no_reset'
+            || empty($userData['uuid'])) {
+            return;
+        }
+
+        $inbound = explode('*', (string) ($panel_info['inbound_deactive'] ?? ''), 2);
+        if (count($inbound) !== 2 || $inbound[0] === '' || $inbound[1] === '') {
+            return;
+        }
+
+        $originalProxies = json_encode($userData['uuid'], JSON_THROW_ON_ERROR);
+        $configs = [
+            'proxies' => [$inbound[0] => new stdClass()],
+            'inbounds' => [$inbound[0] => [$inbound[1]]],
+        ];
+        $result = $this->Panel->Modifyuser($invoice['username'], $panel_info['name_panel'], $configs);
+        if (($result['status'] ?? false) === true) {
+            \Faoxima\Core\Database\Db::update("invoice", "uuid", $originalProxies, "id_invoice", $invoice['id_invoice']);
+        }
     }
+
     private function checkTimeExpiration($invoice, $user, $userData, $username, $userDone = false, $reportDone = false, $cycle = 0)
     {
         $validStatuses = ['expired', 'on_hold', 'limited'];
@@ -384,6 +397,9 @@ final class ServiceMonitor
             ]);
             $shouldNotify = !empty($user['status_cron'] ?? null);
             if (!$userDone) {
+                if ($shouldNotify) {
+                    \Faoxima\Telegram\Media\EventMedia::notify(\Faoxima\Telegram\Media\EventMedia::EXPIRY_WARNING, $invoice['id_user'], (string) $invoice['id_invoice'] . ':' . $cycle, $invoice['bottype']);
+                }
                 $sent = $this->send_notifactions($invoice, $shouldNotify, $message, true, $invoice['bottype']);
                 if ($sent === 'confirmed') {
                     \Faoxima\Services\Fulfillment\DeliveryState::notificationDelivered($invoice['id_invoice'], 'time', 'time_cycle', $cycle);
@@ -412,13 +428,11 @@ final class ServiceMonitor
 
     private function createExtendServiceKeyboard($invoiceId)
     {
-        return json_encode([
-            'inline_keyboard' => [
-                [
-                    rx_cron_btn('cron_extend', ['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_cron_extend_service_btn', "💊 تمدید سرویس"), 'callback_data' => 'extend_' . $invoiceId]),
-                ],
-            ]
-        ]);
+        $buttons = [
+            'extend' => rx_cron_btn('cron_extend', ['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_cron_extend_service_btn', "💊 تمدید سرویس"), 'callback_data' => 'extend_' . $invoiceId]),
+        ];
+        $rows = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('cron_renewal_notice', $buttons, [['extend']]);
+        return json_encode(['inline_keyboard' => $rows]);
     }
 
     private function sendReportNotification($reportMessage)

@@ -260,78 +260,6 @@ final class Marzban
     return $response;
 }
 
-    public static function Get_Nodes($location)
-{
-    $marzban_list_get = self::findMarzbanPanelByName($location);
-    if ($marzban_list_get === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    $Check_token = self::token_panel($marzban_list_get['code_panel']);
-    $tokenError = self::marzbanTokenError($Check_token);
-    if ($tokenError !== null) {
-        return $tokenError;
-    }
-    $url =  $marzban_list_get['url_panel'].'/api/nodes';
-    $headers = array(
-            'accept: application/json'
-    );
-    $response = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $headers) {
-        $req = new CurlRequest($url);
-        $req->setHeaders($headers);
-        $req->setBearerToken($token);
-        return $req->get();
-    });
-    return $response;
-}
-
-    public static function Get_usage_Nodes($location)
-{
-    $marzban_list_get = self::findMarzbanPanelByName($location);
-    if ($marzban_list_get === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    $Check_token = self::token_panel($marzban_list_get['code_panel']);
-    $tokenError = self::marzbanTokenError($Check_token);
-    if ($tokenError !== null) {
-        return $tokenError;
-    }
-    $url =  $marzban_list_get['url_panel'].'/api/nodes/usage';
-    $headers = array(
-            'accept: application/json'
-    );
-    $response = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $headers) {
-        $req = new CurlRequest($url);
-        $req->setHeaders($headers);
-        $req->setBearerToken($token);
-        return $req->get();
-    });
-    return $response;
-}
-
-    public static function Get_Node($location,$Nodeid)
-{
-    $marzban_list_get = self::findMarzbanPanelByName($location);
-    if ($marzban_list_get === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    $Check_token = self::token_panel($marzban_list_get['code_panel']);
-    $tokenError = self::marzbanTokenError($Check_token);
-    if ($tokenError !== null) {
-        return $tokenError;
-    }
-    $url =  $marzban_list_get['url_panel'].'/api/node/'.$Nodeid;
-    $headers = array(
-            'accept: application/json'
-    );
-    $response = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $headers) {
-        $req = new CurlRequest($url);
-        $req->setHeaders($headers);
-        $req->setBearerToken($token);
-        return $req->get();
-    });
-    return $response;
-}
-
     public static function getusers($location,$status)
 {
     $marzban_list_get = self::findMarzbanPanelByName($location);
@@ -349,7 +277,7 @@ final class Marzban
 
     $output = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'], function ($token) use ($url, $header_value) {
         $ch = curl_init();
-        if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($ch, 'panel');
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_HTTPGET, true);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -360,7 +288,7 @@ final class Marzban
 
         $output = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         return ['status' => $status, 'body' => $output];
     })['body'];
     $data_user = json_decode($output, true);
@@ -396,7 +324,7 @@ final class Marzban
 
     $output = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $header_value) {
         $ch = curl_init();
-        if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($ch, 'panel');
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_HTTPGET, true);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -407,7 +335,7 @@ final class Marzban
 
         $output = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         return ['status' => $status, 'body' => $output];
     })['body'];
     $inbounds = json_decode($output, true);
@@ -617,7 +545,7 @@ final class Marzban
 
     $output = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $header_value) {
         $ch = curl_init();
-        if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($ch, 'panel');
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_HTTPGET, true);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -628,7 +556,7 @@ final class Marzban
 
         $output = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         return ['status' => $status, 'body' => $output];
     })['body'];
     $Get_System_Stats = json_decode($output, true);
@@ -647,29 +575,6 @@ final class Marzban
         return $tokenError;
     }
     $url =  $marzban_list_get['url_panel'].'/api/user/'.$username;
-    $headers = array(
-            'accept: application/json'
-    );
-    $response = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $headers) {
-        $req = new CurlRequest($url);
-        $req->setHeaders($headers);
-        $req->setBearerToken($token);
-        return $req->delete();
-    });
-    return $response;
-}
-
-    public static function removenode($location,$nodeid){
-    $marzban_list_get = self::findMarzbanPanelByName($location);
-    if ($marzban_list_get === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    $Check_token = self::token_panel($marzban_list_get['code_panel']);
-    $tokenError = self::marzbanTokenError($Check_token);
-    if ($tokenError !== null) {
-        return $tokenError;
-    }
-    $url =  $marzban_list_get['url_panel'].'/api/node/'.$nodeid;
     $headers = array(
             'accept: application/json'
     );
@@ -708,41 +613,6 @@ final class Marzban
     return $response;
 }
 
-    public static function Modifyuser_node($location,$id_node,array $data)
-{
-    $marzban_list_get = self::findMarzbanPanelByName($location);
-    if ($marzban_list_get === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    $Check_token = self::token_panel($marzban_list_get['code_panel']);
-    $tokenError = self::marzbanTokenError($Check_token);
-    if ($tokenError !== null) {
-        return $tokenError;
-    }
-    $url =  $marzban_list_get['url_panel'].'/api/node/'.$id_node;
-    $payload = json_encode($data);
-    $result = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $payload) {
-        $ch = curl_init();
-        if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($ch, 'panel');
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'PUT');
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
-        $headers = array();
-        $headers[] = 'Accept: application/json';
-        $headers[] = 'Authorization: Bearer '.$token;
-        $headers[] = 'Content-Type: application/json';
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-
-        $result = curl_exec($ch);
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        return ['status' => $status, 'body' => $result];
-    })['body'];
-     $data_useer = json_decode($result, true);
-    return $data_useer;
-}
-
     public static function hosts($location)
 {
     $marzban_list_get = self::findMarzbanPanelByName($location);
@@ -757,7 +627,7 @@ final class Marzban
     $url =  $marzban_list_get['url_panel'].'/api/hosts';
     $result = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url) {
         $ch = curl_init();
-        if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($ch, 'panel');
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'GET');
@@ -769,35 +639,11 @@ final class Marzban
 
         $result = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         return ['status' => $status, 'body' => $result];
     })['body'];
      $data_hosts = $result;
     return $data_hosts;
-}
-
-    public static function reconnect_node($location,$id_node)
-{
-    $marzban_list_get = self::findMarzbanPanelByName($location);
-    if ($marzban_list_get === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    $Check_token = self::token_panel($marzban_list_get['code_panel']);
-    $tokenError = self::marzbanTokenError($Check_token);
-    if ($tokenError !== null) {
-        return $tokenError;
-    }
-    $url =  $marzban_list_get['url_panel'].'/api/node/'.$id_node.'/reconnect';
-    $headers = array(
-            'accept: application/json'
-    );
-    $response = self::marzbanSendAuthorized($marzban_list_get['code_panel'], $Check_token['access_token'] ?? null, function ($token) use ($url, $headers) {
-        $req = new CurlRequest($url);
-        $req->setHeaders($headers);
-        $req->setBearerToken($token);
-        return $req->post(array());
-    });
-    return $response;
 }
 
     public static function get_list_update($location,$username)

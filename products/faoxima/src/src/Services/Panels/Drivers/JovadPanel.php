@@ -188,12 +188,12 @@ final class JovadPanel
         $body = '{}';
         $headers[] = 'Content-Type: application/json';
     }
-    $timeoutInfo = method_exists(\Faoxima\Services\Panels\PanelHttp::class, 'faoxima_panel_timeout_info')
-        ? \Faoxima\Services\Panels\PanelHttp::faoxima_panel_timeout_info()
-        : ['timeout' => 20, 'connect_timeout' => 8];
     $attempts = $method === 'GET' ? 2 : 1;
     $lastError = '';
     for ($attempt = 1; $attempt <= $attempts; $attempt++) {
+        $timeoutInfo = method_exists(\Faoxima\Services\Panels\PanelHttp::class, 'faoxima_panel_timeout_info')
+            ? \Faoxima\Services\Panels\PanelHttp::faoxima_panel_timeout_info()
+            : ['timeout' => 20, 'connect_timeout' => 8];
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -207,9 +207,7 @@ final class JovadPanel
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
             curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
         }
-        if (function_exists('faoxima_apply_curl_proxy')) {
-            faoxima_apply_curl_proxy($ch, 'panel');
-        }
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
         }
@@ -219,13 +217,14 @@ final class JovadPanel
         }
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error = curl_error($ch);
-        curl_close($ch);
+        unset($ch);
         if ($response !== false && $httpCode > 0) {
             return ['status' => $httpCode, 'body' => (string) $response];
         }
         $lastError = $error !== '' ? $error : 'connection failed';
         $isTimeout = stripos($lastError, 'timed out') !== false;
-        if ($attempt >= $attempts || !$isTimeout) {
+        $monitorRemaining = \Faoxima\Services\Panels\PanelHttp::faoxima_panel_monitor_remaining();
+        if ($attempt >= $attempts || !$isTimeout || ($monitorRemaining !== null && $monitorRemaining <= 1.5)) {
             break;
         }
     }
@@ -1063,10 +1062,13 @@ final class JovadPanel
     if ($list['ok'] !== true) {
         return ['status' => 'error', 'msg' => $list['message'] !== '' ? $list['message'] : $list['code']];
     }
-    foreach ((array) ($list['data']['configs'] ?? []) as $cfg) {
+    $configs = $list['data']['configs'] ?? null;
+    $complete = is_array($configs) && array_is_list($configs) && count($configs) < 100;
+    foreach ((array) $configs as $cfg) {
         if (is_array($cfg) && (string) ($cfg['label'] ?? '') === $label) {
             return ['status' => 'found', 'config' => $cfg];
         }
+        $complete = $complete && is_array($cfg) && is_string($cfg['label'] ?? null);
     }
     $skip = 0;
     while ($skip < 1000) {
@@ -1075,13 +1077,15 @@ final class JovadPanel
             return ['status' => 'error', 'msg' => $finished['message'] !== '' ? $finished['message'] : $finished['code']];
         }
         $rows = (array) ($finished['data']['configs'] ?? []);
+        $complete = $complete && is_array($finished['data']['configs'] ?? null) && array_is_list($rows);
         foreach ($rows as $cfg) {
             if (is_array($cfg) && (string) ($cfg['label'] ?? '') === $label) {
                 return ['status' => 'found', 'config' => $cfg];
             }
+            $complete = $complete && is_array($cfg) && is_string($cfg['label'] ?? null);
         }
         if (empty($finished['data']['hasMore']) || count($rows) === 0) {
-            return ['status' => 'missing'];
+            return ['status' => 'missing', 'verified_missing' => $complete && ($finished['data']['hasMore'] ?? null) === false];
         }
         $skip += 200;
     }
@@ -1191,9 +1195,10 @@ final class JovadPanel
     if ($rowStatus === 'orphan' || $rowStatus === 'deleted') {
         return ['ok' => false, 'reason' => 'missing'];
     }
+    $localInvoice = self::jovadpanelInvoiceId($panel, $username);
     $idInvoice = is_array($row) ? (string) ($row['id_invoice'] ?? '') : '';
     if ($idInvoice === '') {
-        $idInvoice = self::jovadpanelInvoiceId($panel, $username);
+        $idInvoice = $localInvoice;
     }
     $label = is_array($row) && trim((string) ($row['label'] ?? '')) !== ''
         ? (string) $row['label']
@@ -1203,10 +1208,14 @@ final class JovadPanel
         return ['ok' => false, 'reason' => 'error', 'msg' => (string) ($found['msg'] ?? 'panel read failed')];
     }
     if ($found['status'] !== 'found') {
+        $verifiedMissing = ($found['verified_missing'] ?? false) === true && $idInvoice !== ''
+            && $idInvoice === $localInvoice
+            && $label === self::jovadpanelLabelFor($panel, $username, $idInvoice);
         if (in_array($rowStatus, ['creating', 'uncertain'], true)) {
-            return ['ok' => false, 'reason' => 'error', 'msg' => 'creation result is pending reconciliation'];
+            return ['ok' => false, 'reason' => 'error', 'msg' => 'creation result is pending reconciliation',
+                'verified_missing' => $verifiedMissing];
         }
-        return ['ok' => false, 'reason' => 'missing'];
+        return ['ok' => false, 'reason' => 'missing', 'verified_missing' => $verifiedMissing];
     }
     $cfg = $found['config'];
     $remoteId = (string) ($cfg['id'] ?? '');
@@ -1297,7 +1306,7 @@ final class JovadPanel
     }
     $result = [];
     foreach ($configs as $item) {
-        if (!is_string($item) || trim($item) === '' || self::jovadIsProtocolMarker($item)) {
+        if (!is_string($item) || trim($item) === '' || self::jovadIsProtocolMarker($item) || \Faoxima\Services\Panels\Drivers\Connector::isFileMarker($item)) {
             continue;
         }
         $result[] = $item;
@@ -1449,10 +1458,11 @@ final class JovadPanel
 {
     $resolved = self::jovadpanelResolve($panel, $username);
     if (empty($resolved['ok'])) {
+        $verifiedMissing = ($resolved['verified_missing'] ?? false) === true ? true : null;
         if (($resolved['reason'] ?? '') === 'error') {
-            return ['status' => 'Unsuccessful', 'msg' => 'panel read failed'];
+            return ['status' => 'Unsuccessful', 'msg' => 'panel read failed', 'verified_missing' => $verifiedMissing];
         }
-        return ['status' => 'Unsuccessful', 'msg' => 'user not found on panel'];
+        return ['status' => 'Unsuccessful', 'msg' => 'user not found on panel', 'verified_missing' => $verifiedMissing];
     }
     $cfg = is_array($resolved['config'] ?? null) ? $resolved['config'] : [];
     $subFallback = (string) ($resolved['row']['sub_url'] ?? '');
@@ -2628,11 +2638,12 @@ final class JovadPanel
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
     curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36');
+    \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
     $body = curl_exec($ch);
     $httpStatus = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $effectiveUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
     $error = curl_error($ch);
-    curl_close($ch);
+    unset($ch);
     if ($body === false || $httpStatus < 200 || $httpStatus >= 300) {
         return ['status' => false, 'msg' => $error !== '' ? $error : 'HTTP ' . $httpStatus, 'data' => null, 'effective_url' => $effectiveUrl !== '' ? $effectiveUrl : (string) $baseUrl];
     }
@@ -2916,12 +2927,13 @@ final class JovadPanel
             }
             return strlen($header);
         });
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         $success = curl_exec($ch);
         $httpStatus = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $dispositionName = self::jovadpanelFilenameFromDisposition($dispositionHeader);
     } catch (Throwable $e) {
     } finally {
-        if ($ch !== null && $ch !== false) curl_close($ch);
+        $ch = null;
         fclose($handle);
     }
     clearstatcache(true, $destination);

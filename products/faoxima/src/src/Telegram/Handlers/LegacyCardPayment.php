@@ -38,6 +38,11 @@ final class LegacyCardPayment
         switch ($telegramRoute) {
         case 'legacy_card':
             $format_balance = number_format($user['Balance'], 0);
+            if (\Faoxima\Payments\Receipts\ReceiptOrders::receiptSubmissionDisabled($pdo, (string) ($user['Processing_value'] ?? ''))) {
+                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                sendmessage($from_id, \Faoxima\Payments\Receipts\ReceiptOrders::receiptDisabledMessage($pdo, (string) ($user['Processing_value'] ?? '')), $keyboard, 'HTML');
+                return;
+            }
             if (!$photo or isset($update['message']['media_group_id'])) {
                 sendmessage($from_id, \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_single_photo_only', '❌  فقط مجاز به ارسال یک تصویر هستید'), null, 'HTML');
                 return;
@@ -62,6 +67,9 @@ final class LegacyCardPayment
                 ':id_user' => $from_id,
             ]);
             if ($receiptReserveStmt->rowCount() !== 1) {
+                if (\Faoxima\Telegram\Support\CardInvoiceNotice::showOrder($from_id, 0, (string) $PaymentReport['id_order'])) {
+                    return;
+                }
                 sendmessage($from_id, \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_data_fetch_restart', '❌ خطایی در هنگام دریافت اطلاعات رخ داده است لطفا مراحل را از اول انجام دهید'), $keyboard, 'HTML');
                 return;
             }
@@ -212,6 +220,9 @@ final class LegacyCardPayment
                 $textsendrasid .= \Faoxima\Payments\Receipts\ReceiptRuntime::rx_sbv_receipt_admin_note((string) $PaymentReport['id_order']);
                 $Confirm_pay = \Faoxima\Payments\Receipts\ReceiptRuntime::rx_sbv_receipt_keyboard($Confirm_pay, (string) $PaymentReport['id_order']);
             }
+            if ((string) ($PaymentReport['Payment_Method'] ?? '') === \Faoxima\Payments\Gateways\Blufox\Settings::METHOD) {
+                $rxReceiptUserText = \Faoxima\Payments\Gateways\Blufox\Messages::html('receipt_submitted');
+            }
             $_card_fid = (string)($PaymentReport['card_photo_file_id'] ?? '');
             $_receipt_delivered = false;
             $_receipt_route = \Faoxima\Services\Delivery\ServiceDelivery::rxReceiptDeliveryRoute();
@@ -319,6 +330,7 @@ final class LegacyCardPayment
             if ($rxReceiptUserText !== null) {
                 sendmessage($from_id, $rxReceiptUserText, $keyboard, 'HTML');
             }
+            \Faoxima\Telegram\Feedback\Reactions::submissionRecorded();
             $_verifyReceiptCard = \Faoxima\Core\Database\Db::select('Payment_report', 'card_photo_file_id', 'id_order', $PaymentReport['id_order'], 'select', ['cache' => false]);
             if (empty($_verifyReceiptCard['card_photo_file_id']) && function_exists('rx_log_event')) {
                 rx_log_event('RECEIPT_PHOTO_SAVE_VERIFY_FAILED', 'card_photo_file_id still empty right after commit', [

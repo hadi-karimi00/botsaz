@@ -17,7 +17,7 @@ if (session_status() === PHP_SESSION_NONE) {
 // Panel version (read from the project root `version` file). Displayed in the
 // sidebar footer on every page. Always shown with a leading "v".
 $__panelVersionRaw = trim((string)@file_get_contents(__DIR__ . '/../version'));
-if ($__panelVersionRaw === '') $__panelVersionRaw = '1.3.5';
+if ($__panelVersionRaw === '') $__panelVersionRaw = '1.4.0';
 $__panelVersion = (stripos($__panelVersionRaw, 'v') === 0) ? $__panelVersionRaw : ('v' . $__panelVersionRaw);
 
 if (isset($_SESSION["user"])) {
@@ -84,6 +84,7 @@ $__hdr_tickets_unseen = ($__hdr_ticket_latest > $__hdr_ticket_seen) ? 1 : 0;
 $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 $__hdr_pending_receipts = 0;
 $__hdr_forapp_pending = 0;
+$__hdr_blufox_pending = 0;
 if (isset($pdo) && $pdo instanceof PDO) {
     try {
         $__hdr_receipt_scope = method_exists(\Faoxima\Payments\Receipts\ReceiptActions::class, 'rxReceiptListScopeSql') ? \Faoxima\Payments\Receipts\ReceiptActions::rxReceiptListScopeSql() : "Payment_Method = 'cart to cart'";
@@ -91,7 +92,8 @@ if (isset($pdo) && $pdo instanceof PDO) {
     } catch (\Throwable $e) {}
     try {
         if (method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_has_schema') && \Faoxima\Payments\Receipts\ReceiptRuntime::rx_sbv_has_schema()) {
-            $__hdr_forapp_pending = (int)$pdo->query("SELECT COUNT(*) FROM card_sms_payment csp JOIN Payment_report pr ON pr.id_order = csp.id_order WHERE pr.payment_Status = 'waiting'")->fetchColumn();
+            $__hdr_forapp_pending = (int)$pdo->query("SELECT COUNT(*) FROM card_sms_payment csp JOIN Payment_report pr ON pr.id_order = csp.id_order WHERE pr.payment_Status = 'waiting' AND csp.scope = 'global'")->fetchColumn();
+            $__hdr_blufox_pending = (int)$pdo->query("SELECT COUNT(*) FROM card_sms_payment csp JOIN Payment_report pr ON pr.id_order = csp.id_order WHERE csp.scope LIKE 'bf%' AND (pr.payment_Status = 'waiting' OR (csp.state = 'review' AND pr.payment_Status = 'Unpaid'))")->fetchColumn();
         }
     } catch (\Throwable $e) {}
 }
@@ -480,6 +482,7 @@ if (isset($pdo) && $pdo instanceof PDO) {
                     <li><a href="receipts.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('receipt', 'svg-icon'); ?></span><span>رسیدهای پرداخت</span><?php if ($__hdr_pending_receipts > 0): ?><span class="menu-badge"><?php echo htmlspecialchars((string)$__hdr_pending_receipts, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?></a></li>
                     <li><a href="cancelService.php"><span class="menu-symbol"><svg class="svg-icon" viewBox="0 -4.5 31 31" aria-hidden="true"><g fill="currentColor" stroke="none"><g transform="translate(-206,-626)" fill="currentColor"><path d="M235,643 L216,643 C214.896,643 214,643.896 214,645 C214,646.104 214.896,647 216,647 L235,647 C236.104,647 237,646.104 237,645 C237,643.896 236.104,643 235,643 L235,643 Z M235,635 L216,635 C214.896,635 214,635.896 214,637 C214,638.104 214.896,639 216,639 L235,639 C236.104,639 237,638.104 237,637 C237,635.896 236.104,635 235,635 L235,635 Z M216,631 L235,631 C236.104,631 237,630.104 237,629 C237,627.896 236.104,627 235,627 L216,627 C214.896,627 214,627.896 214,629 C214,630.104 214.896,631 216,631 L216,631 Z M209,642 C207.343,642 206,643.343 206,645 C206,646.657 207.343,648 209,648 C210.657,648 212,646.657 212,645 C212,643.343 210.657,642 209,642 L209,642 Z M209,634 C207.343,634 206,635.343 206,637 C206,638.657 207.343,640 209,640 C210.657,640 212,638.657 212,637 C212,635.343 210.657,634 209,634 L209,634 Z M209,626 C207.343,626 206,627.343 206,629 C206,630.657 207.343,632 209,632 C210.657,632 212,630.657 212,629 C212,627.343 210.657,626 209,626 L209,626 Z"/></g></g></svg></span><span>لیست درخواست‌ها</span></a></li>
                     <li><a href="discounts.php"><span class="menu-symbol"><svg class="svg-icon" viewBox="0 0 511.998 511.998" aria-hidden="true"><g fill="currentColor" stroke="none"><path d="M179.34,262.92c-9.217,0-16.716,7.499-16.716,16.716s7.499,16.716,16.716,16.716c9.217,0,16.716-7.499,16.716-16.716C196.056,270.419,188.559,262.92,179.34,262.92z"/><path d="M379.934,262.92c-9.217,0-16.716,7.499-16.716,16.716s7.499,16.716,16.716,16.716c9.217,0,16.716-7.499,16.716-16.716C396.65,270.419,389.152,262.92,379.934,262.92z"/><path d="M474.505,354.619l22.789-22.805c19.596-19.573,19.616-51.325,0-70.919L291.456,55.058l-47.275,47.28c-6.529,6.529-17.107,6.53-23.638,0c-6.529-6.524-6.529-17.108,0-23.638l47.275-47.28l-16.716-16.717c-19.548-19.558-51.268-19.638-70.924,0.007l-22.811,22.794l-11.514-8.2C113.358,6.17,67.665,8.998,38.341,38.342C9.382,67.306,5.584,112.524,29.309,145.864l8.184,11.514l-22.789,22.805c-19.596,19.573-19.616,51.325,0,70.919l16.716,16.716l47.275-47.275c6.529-6.529,17.108-6.529,23.638,0c6.529,6.524,6.529,17.113,0,23.638l-47.275,47.275l205.839,205.839c19.548,19.559,51.268,19.639,70.924-0.006l22.811-22.8l11.525,8.228c32.14,22.971,77.86,20.592,107.501-9.06c28.959-28.965,32.758-74.183,9.032-107.523L474.505,354.619z M125.981,173.262l47.275-47.281c6.529-6.529,17.108-6.529,23.638,0c6.529,6.524,6.529,17.108,0,23.638l-47.275,47.281c-6.529,6.529-17.107,6.53-23.638,0C119.452,190.376,119.452,179.791,125.981,173.262z M179.34,329.785c-27.653,0-50.148-22.495-50.148-50.148s22.495-50.148,50.148-50.148s50.148,22.495,50.148,50.148S206.994,329.785,179.34,329.785z M296.353,396.649c0,9.234-7.488,16.716-16.716,16.716c-9.228,0-16.716-7.482-16.716-16.716V162.624c0-9.234,7.488-16.716,16.716-16.716c9.228,0,16.716,7.482,16.716,16.716V396.649z M379.934,329.785c-27.653,0-50.148-22.495-50.148-50.148s22.495-50.148,50.148-50.148s50.148,22.495,50.148,50.148S407.588,329.785,379.934,329.785z"/></g></svg></span><span>کدهای تخفیف</span></a></li>
+                    <li><a href="special_discounts.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('coins', 'svg-icon'); ?></span><span>تخفیف‌های ویژه</span></a></li>
                 </ul>
             </div>
         </div>
@@ -489,6 +492,7 @@ if (isset($pdo) && $pdo instanceof PDO) {
             <li><a href="tickets.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon'); ?></span><span>تیکت‌ها</span><?php if (!empty($__hdr_open_tickets)): ?><span class="menu-badge"><?php echo htmlspecialchars((string)$__hdr_open_tickets, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?></a></li>
             <li><a href="reports.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('chart-bar', 'svg-icon'); ?></span><span>گزارش‌ها</span></a></li>
             <li><a href="forapp.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('credit-card', 'svg-icon'); ?></span><span>فوراپ</span><?php if ($__hdr_forapp_pending > 0): ?><span class="menu-badge"><?php echo htmlspecialchars((string)$__hdr_forapp_pending, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?></a></li>
+            <li><a href="blufox.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('credit-card', 'svg-icon'); ?></span><span>بلو فاکس</span><?php if ($__hdr_blufox_pending > 0): ?><span class="menu-badge"><?php echo htmlspecialchars((string)$__hdr_blufox_pending, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?></a></li>
         </ul>
 
         <div class="sidebar-section-label">مدیریت</div>
@@ -517,12 +521,17 @@ if (isset($pdo) && $pdo instanceof PDO) {
                 <ul class="sidebar-menu">
                     <li><a href="textbot.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('text', 'svg-icon'); ?></span><span>متن‌های ربات</span></a></li>
                     <li><a href="keyboard.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('keyboard', 'svg-icon'); ?></span><span>چیدمان کیبورد</span></a></li>
+                    <li><a href="custom_menu.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('custom-menu', 'svg-icon'); ?></span><span>منوی سفارشی</span></a></li>
                     <li><a href="account_layout.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('wallet', 'svg-icon'); ?></span><span>چیدمان حساب</span></a></li>
                     <li><a href="service_keyboard.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('palette', 'svg-icon'); ?></span><span>رنگ‌بندی دکمه‌ها</span></a></li>
                     <li><a href="appearance.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('sparkles', 'svg-icon'); ?></span><span>تنظیمات ظاهر</span></a></li>
                     <li><a href="miscsettings.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('sliders', 'svg-icon'); ?></span><span>تنظیمات متفرقه</span></a></li>
                     <li><a href="trust_channel.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('shield', 'svg-icon'); ?></span><span>تنظیم کانال اعتماد</span></a></li>
                     <li><a href="banner.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('image', 'svg-icon'); ?></span><span>تنظیم بنر</span></a></li>
+                    <li><a href="panel_proxy.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('server', 'svg-icon'); ?></span><span>تنظیمات پروکسی</span></a></li>
+                    <li><a href="custom_panel_api.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('server', 'svg-icon'); ?></span><span>پنل سفارشی API</span></a></li>
+                    <li><a href="custom_payment_gateway.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('credit-card', 'svg-icon'); ?></span><span>درگاه سفارشی API</span></a></li>
+                    <li><a href="payment_connector.php"><span class="menu-symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('link', 'svg-icon'); ?></span><span>کانکتور پرداخت</span></a></li>
                 </ul>
             </div>
         </div>
@@ -540,6 +549,9 @@ if (isset($pdo) && $pdo instanceof PDO) {
 </aside>
 
 <div class="sidebar-overlay"></div>
+
+<link rel="stylesheet" href="css/seasonal.css?v=xmas5">
+<script src="js/seasonal.js?v=xmas5" defer></script>
 
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">

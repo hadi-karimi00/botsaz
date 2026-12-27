@@ -7,7 +7,7 @@ use Throwable;
 
 /**
  * Handler stage. Inherited by value: $EXPLICIT_STYLES, $MENUS, $adminWebPage, $kmRaw, $kmRows, $pdo, $rxAutoStyleFor, $rxFamilyStyle, $useBuiltinDefaults, $userStylesRaw.
- * Inherited or exported by reference: $SCREENS, $buttons, $catalogSamples, $colorCatalogGroups, $keyboardMain, $label, $mkBtn, $mkCfgHead, $mkIndividual, $name, $page, $payValue, $role, $row, $serviceSampleActions, $textbotMap, $token.
+ * Inherited or exported by reference: $SCREENS, $buttons, $catalogSamples, $colorCatalogGroups, $keyboardMain, $label, $layoutGroup, $layoutState, $mkBtn, $mkCfgHead, $mkIndividual, $name, $page, $payValue, $role, $row, $serviceSampleActions, $textbotMap, $token.
  * Returns true to continue the request pipeline, anything else stops it.
  */
 final class ServiceKeyboardLayout
@@ -24,6 +24,8 @@ final class ServiceKeyboardLayout
         $kmRaw,
         $kmRows,
         &$label,
+        &$layoutGroup,
+        &$layoutState,
         &$mkBtn,
         &$mkCfgHead,
         &$mkIndividual,
@@ -176,6 +178,43 @@ final class ServiceKeyboardLayout
             return $mkIndividual(['_rxcolor' => 'config_header:' . $key], $label, 'config_list', $key) + ['header' => true];
         };
 
+        $savedLayouts = \Faoxima\Admin\Web\Support\ButtonLayoutStore::current($pdo);
+        try {
+            $gatewayOrder = \Faoxima\Admin\Web\Support\GatewayOrdering::current($pdo);
+        } catch (Throwable $e) {
+            error_log('[panel/service_keyboard] gateway order load failed: ' . $e->getMessage());
+            $gatewayOrder = null;
+        }
+        $layoutState = \Faoxima\Admin\Web\Support\ButtonLayoutStore::publicState($savedLayouts, $gatewayOrder);
+        $layoutGroup = function (string $keyboard, string $title, array $buttons, array $defaultRows, array $opt = []) use ($layoutState): array {
+            $registered = \Faoxima\Telegram\Keyboard\ButtonLayouts::has($keyboard);
+            $ids = array_map('strval', array_keys($buttons));
+            $default = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrangeIds($ids, $defaultRows, null);
+            $arranged = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrangeIds($ids, $default, $layoutState['layouts'][$keyboard] ?? null);
+            $rows = [];
+            foreach ($arranged as $row) {
+                $line = [];
+                foreach ($row as $id) {
+                    $line[] = $buttons[$id] + ['lid' => $id];
+                }
+                $rows[] = $line;
+            }
+            $follow = [];
+            foreach (($opt['follow'] ?? []) as $id => $button) {
+                $follow[(string) $id] = $button + ['lid' => (string) $id, 'follow' => true];
+            }
+            return ['_group' => [
+                'keyboard' => $keyboard,
+                'title' => $title,
+                'rows' => $rows,
+                'default' => $default,
+                'max' => $registered ? \Faoxima\Telegram\Keyboard\ButtonLayouts::maxPerRow($keyboard) : 1,
+                'mode' => $opt['mode'] ?? ($registered && \Faoxima\Telegram\Keyboard\ButtonLayouts::singleRow($keyboard) ? 'columns' : 'free'),
+                'note' => (string) ($opt['note'] ?? ''),
+                'follow' => $follow,
+            ]];
+        };
+
         $colorCatalogGroups = [
             'products' => 'محصولات', 'categories' => 'دسته‌بندی‌ها', 'durations' => 'مدت سرویس',
             'volumes' => 'حجم سرویس', 'panels' => 'پنل و لوکیشن', 'channels' => 'کانال‌های الزامی',
@@ -223,7 +262,6 @@ final class ServiceKeyboardLayout
             'service_manage' => ['🔧 مدیریت سرویس / بازگشت به اطلاعات', 'user_dynamic_lists', 'service_actions'],
             'copy_subscription' => ['📋 کپی لینک اشتراک', 'user_dynamic_lists', 'copy_text_btn'],
             'service_open' => ['📂 مشاهده سرویس', 'user_dynamic_lists', 'user_services_list'],
-            'infocard_qr' => ['📷 دریافت QR Code', 'user_dynamic_lists', 'service_actions'],
             'confirm_status' => ['✅ تایید تغییر وضعیت', 'user_dynamic_lists', 'user_confirms'],
             'confirm_link' => ['✅ تایید تغییر لینک', 'user_dynamic_lists', 'user_confirms'],
             'stock_extend' => ['🔄 تمدید سرویس دستی', 'user_dynamic_lists', 'nmstock_actions'],

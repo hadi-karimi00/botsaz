@@ -30,7 +30,8 @@ final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
-        $sql = "SELECT * FROM product WHERE (FIND_IN_SET(:location, Location) > 0 OR Location = '/all')";
+        $discountColumn = \Faoxima\Orders\Discounts\ProductDiscount::productColumnReady(\Faoxima\Api\Runtime\Db::pdo()) ? ', discount_percent' : '';
+        $sql = "SELECT id, code_product, name_product, price_product, Volume_constraint, Location, Service_time, agent, note, category, position, ip_limit, hwid_limit, symbolic_limit_enabled, symbolic_limit_users{$discountColumn} FROM product WHERE (FIND_IN_SET(:location, Location) > 0 OR Location = '/all')";
         $params = [':location' => $panel['name_panel']];
 
         $userAgent = $this->user['agent'] ?? 'f';
@@ -70,6 +71,10 @@ final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
                 $price = $price - (($price * $discount) / 100);
             }
             $price = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($price, $panel, 'product');
+            $autoDiscount = \Faoxima\Orders\Discounts\ProductDiscount::resolve($row, $panel, $price);
+            if (!empty($autoDiscount['applied'])) {
+                $price = $autoDiscount['final_price'];
+            }
 
             $list[] = [
                 'id'             => $row['code_product'],
@@ -89,8 +94,8 @@ final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'symbolic_limit_enabled' => (\Faoxima\Telegram\Support\Texts::faoxima_symbolic_limit_label($row) !== null),
                 'symbolic_limit_users'   => (int)($row['symbolic_limit_users'] ?? 0),
                 'hwid_limit'     => (int)($row['hwid_limit'] ?? 0),
-                'hwid_limit_supported' => in_array($panel['type'] ?? '', ['pasarguard', 'remnawave', 'x-ui_single'], true),
-            ];
+                'hwid_limit_supported' => in_array($panel['type'] ?? '', ['pasarguard', 'remnawave', 'x-ui_single', 'zagros'], true),
+            ] + \Faoxima\Orders\Discounts\ProductDiscount::apiFields($autoDiscount);
         }
 
         \Faoxima\Api\Runtime\Response::ok($list);

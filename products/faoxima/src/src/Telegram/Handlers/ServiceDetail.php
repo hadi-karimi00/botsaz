@@ -5,11 +5,13 @@ namespace Faoxima\Telegram\Handlers;
 use CURLFile;
 use DateTime;
 use DateTimeZone;
+use Faoxima\Services\Fulfillment\StockPresentation;
+use Faoxima\Telegram\Support\InfoCards;
 use PDO;
 use Throwable;
 
 /**
- * Handler stage. Inherited by value: $ManagePanel, $_rx_nav_styles, $callback_query_id, $datatextbot, $day, $from_id, $keyboard, $message_id, $pdo, $rxQvDelivery, $setting, $telegramRoute, $text, $textbotlang, $textconnect, $textinfo, $timeDiffday, $user, $xuiIpLimitConfigured.
+ * Handler stage. Inherited by value: $ManagePanel, $_rx_nav_styles, $callback_query_id, $callbackHasPhoto, $datatextbot, $day, $from_id, $keyboard, $message_id, $pdo, $setting, $telegramRoute, $text, $textbotlang, $textconnect, $textinfo, $timeDiffday, $user, $xuiIpLimitConfigured.
  * Inherited or exported by reference: $Percent, $_rx_svc_styles, $backuser, $codeproduct, $data, $dataget, $datain, $lastupdate, $nameloc, $namestatus, $output, $page, $pages, $row, $status, $stmt, $username.
  * Returns true to continue the request pipeline, anything else stops it.
  */
@@ -22,6 +24,7 @@ final class ServiceDetail
         &$_rx_svc_styles,
         &$backuser,
         $callback_query_id,
+        bool $callbackHasPhoto,
         &$codeproduct,
         &$data,
         &$dataget,
@@ -39,7 +42,6 @@ final class ServiceDetail
         &$pages,
         $pdo,
         &$row,
-        $rxQvDelivery,
         $setting,
         &$status,
         &$stmt,
@@ -56,68 +58,11 @@ final class ServiceDetail
         switch ($telegramRoute) {
         case 'service_detail':
 
-            if (is_string($datain) && strpos($datain, 'quickview_') === 0) {
-                $id_invoice_qv = $dataget[1];
-                $stmtQv = $pdo->prepare("SELECT * FROM invoice WHERE id_invoice = :i AND id_user = :u LIMIT 1");
-                $stmtQv->execute([':i' => $id_invoice_qv, ':u' => $from_id]);
-                $nameloc_qv = $stmtQv->fetch(PDO::FETCH_ASSOC);
-                if (!is_array($nameloc_qv)) {
-                    if (isset($callback_query_id)) {
-                        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_not_found_alert'), 'show_alert' => true]);
-                    }
-                    return;
-                }
-                if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails') && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, null, $nameloc_qv)) {
-                    if (isset($callback_query_id)) telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'cache_time' => 1]);
-                    \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-                    return;
-                }
-                if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStopIfServicePanelBlocked') && \Faoxima\Services\Fulfillment\StockPresentation::nmStopIfServicePanelBlocked($nameloc_qv, $from_id, null)) {
-                    if (isset($callback_query_id)) telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'cache_time' => 1]);
-                    \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-                    return;
-                }
-                $panel_qv = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc_qv['Service_location'], "select");
-                $cardPath_qv = null;
-                if (is_array($panel_qv) && method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_renderInfoCardForInvoice')) {
-                    $cardPath_qv = \Faoxima\Telegram\Support\InfoCards::nm_renderInfoCardForInvoice($panel_qv, $nameloc_qv['username'], $nameloc_qv['id_invoice'], $from_id);
-                }
-                if ($cardPath_qv !== null && is_file($cardPath_qv)) {
-                    $note_qv = isset($nameloc_qv['note']) && $nameloc_qv['note'] !== '' ? ' | ' . $nameloc_qv['note'] : '';
-                    $caption_qv = '✨ <b>' . htmlspecialchars((string)$nameloc_qv['username'], ENT_QUOTES, 'UTF-8') . '</b>'
-                                . htmlspecialchars($note_qv, ENT_QUOTES, 'UTF-8');
-                    $__qvRow = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_manage'), 'callback_data' => 'product_' . $nameloc_qv['id_invoice']]];
-                    if (!(method_exists(\Faoxima\Telegram\Support\InfoCardRenderer::class, 'isQrDisabled') && \Faoxima\Telegram\Support\InfoCardRenderer::isQrDisabled())) {
-                        $__qvRow[] = ['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_qr_code_btn', '📷 دریافت QR Code'), 'callback_data' => 'infocard_qr_' . $nameloc_qv['id_invoice']];
-                    }
-                    $kb_qv = json_encode([
-                        'inline_keyboard' => [
-                            $__qvRow,
-                            [
-                                ['text' => $textbotlang['users']['stateus']['backlist'] ?? '🔙 بازگشت', 'callback_data' => 'backorder'],
-                            ],
-                        ],
-                    ], JSON_UNESCAPED_UNICODE);
-                    rxSendMediaWithCaption('sendphoto', [
-                        'chat_id' => $from_id,
-                        'photo'   => new CURLFile($cardPath_qv),
-                        'caption' => $caption_qv,
-                        'parse_mode' => 'HTML',
-                        'reply_markup' => $kb_qv,
-                    ], null, $rxQvDelivery, true);
-                    @unlink($cardPath_qv);
-                    if (isset($callback_query_id)) {
-                        telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'cache_time' => 1]);
-                    }
-                    \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
-                    return;
-                }
+            $selectedService = is_string($datain) && str_starts_with($datain, 'quickview_');
+            $refreshing = is_string($datain) && str_starts_with($datain, 'updateproduct_');
+            $searching = !$selectedService && $user['step'] == "getuseragnetservice";
 
-                $datain = "product_" . $id_invoice_qv;
-                $dataget = [$datain, $id_invoice_qv];
-            }
-
-            if ($user['step'] == "getuseragnetservice") {
+            if ($searching) {
                 $username = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
                 $sql = "SELECT * FROM invoice WHERE (username LIKE CONCAT('%', :username, '%') OR note LIKE CONCAT('%', :notes, '%') OR Volume LIKE CONCAT('%',:Volume, '%') OR Service_time LIKE CONCAT('%',:Service_time, '%')) AND id_user = :id_user AND (status = 'active' OR status = 'end_of_time' OR status = 'end_of_volume' OR status = 'sendedwarn' OR status = 'send_on_hold' OR status = 'disabled' OR status = 'disablebyadmin')";
                 $stmt = $pdo->prepare($sql);
@@ -134,7 +79,7 @@ final class ServiceDetail
                 $stmt->bindParam(':username', $username);
                 $stmt->bindParam(':id_user', $from_id);
                 $stmt->execute();
-            } elseif ($datain[0] == "u") {
+            } elseif ($refreshing) {
                 $username = $dataget[1];
                 $sql = "SELECT * FROM invoice WHERE id_invoice = :username AND id_user = :id_user";
                 $stmt = $pdo->prepare($sql);
@@ -155,7 +100,7 @@ final class ServiceDetail
                 $stmt->bindParam(':id_user', $from_id);
                 $stmt->execute();
             }
-            if ($user['step'] == "getuseragnetservice" && $stmt->rowCount() > 1) {
+            if ($searching && $stmt->rowCount() > 1) {
                 $countservice = $stmt->rowCount();
                 $pages = 1;
                 \Faoxima\Core\Database\Db::update("user", "pagenumber", $pages, "id", $from_id);
@@ -204,9 +149,27 @@ final class ServiceDetail
             }
             $nameloc = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!is_array($nameloc)) {
+                if ($selectedService && isset($callback_query_id)) {
+                    telegram('answerCallbackQuery', [
+                        'callback_query_id' => $callback_query_id,
+                        'text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_not_found_alert'),
+                        'show_alert' => true,
+                    ]);
+                    return;
+                }
                 sendmessage($from_id, $datatextbot['dyn_errors_service_not_found'] ?? "❌ سرویس مورد نظر پیدا نشد.", $keyboard, 'html');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
+            }
+            if ($selectedService) {
+                if (isset($callback_query_id)) {
+                    telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'cache_time' => 1]);
+                }
+                if (StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, null, $nameloc)
+                    || StockPresentation::nmStopIfServicePanelBlocked($nameloc, $from_id, null)) {
+                    \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                    return;
+                }
             }
             $username = $nameloc['id_invoice'];
             if (!in_array($nameloc['Status'], ['active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold', 'disabled', 'disablebyadmin'])) {
@@ -286,6 +249,7 @@ final class ServiceDetail
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }
+            $displayServiceUsername = $DataUserOut['panel_username'] ?? $DataUserOut['username'];
             $lastonline = \Faoxima\Services\Delivery\ServiceDelivery::formatOnlineAtLabel($DataUserOut['online_at'] ?? null, $DataUserOut['is_online'] ?? null);
 
             $status = $DataUserOut['status'];
@@ -394,32 +358,23 @@ final class ServiceDetail
 📅 تاریخ اتمام : $expirationDate ($day)";
                 $manualStatusExtend  = ($marzban['status_extend'] ?? 'on_extend') != "off_extend";
                 $manualRefundEnabled = \Faoxima\Services\Panels\PanelFeatures::panel_feature_enabled($nameloc['Service_location'], 'refund');
-                $manualRows = [];
+                $manualButtons = [];
                 if ($manualHasConfig) {
-                    $manualRows[] = [
-                        ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_get_config'), 'callback_data' => 'config_' . $nameloc['id_invoice']],
-                    ];
+                    $manualButtons['config'] = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_get_config'), 'callback_data' => 'config_' . $nameloc['id_invoice']];
                 }
                 if ($manualHasSub) {
-                    $manualRows[] = [
-                        ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_get_sub_link'), 'callback_data' => 'subscriptionurl_' . $nameloc['id_invoice']],
-                    ];
+                    $manualButtons['linksub'] = ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_get_sub_link'), 'callback_data' => 'subscriptionurl_' . $nameloc['id_invoice']];
                 }
                 if ($manualStatusExtend) {
-                    $manualRows[] = [
-                        ['text' => $textbotlang['users']['extend']['title'], 'callback_data' => 'extend_' . $nameloc['id_invoice']],
-                    ];
+                    $manualButtons['extend'] = ['text' => $textbotlang['users']['extend']['title'], 'callback_data' => 'extend_' . $nameloc['id_invoice']];
                 }
                 if ($manualRefundEnabled) {
-                    $manualRows[] = [
-                        ['text' => $textbotlang['users']['stateus']['removeservice'], 'callback_data' => 'removeserviceuser_' . $nameloc['id_invoice']],
-                    ];
+                    $manualButtons['removeservice'] = ['text' => $textbotlang['users']['stateus']['removeservice'], 'callback_data' => 'removeserviceuser_' . $nameloc['id_invoice']];
                 }
-                $manualRows[] = [
-                    ['text' => $textbotlang['users']['stateus']['backlist'], 'callback_data' => 'backorder'],
-                ];
+                $manualButtons['backorder'] = ['text' => $textbotlang['users']['stateus']['backlist'], 'callback_data' => 'backorder'];
+                $manualRows = \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('service', $manualButtons, [['config'], ['linksub'], ['extend'], ['removeservice'], ['backorder']]);
                 $keyboardsettingManual = json_encode(['inline_keyboard' => $manualRows], JSON_UNESCAPED_UNICODE);
-                if ($user['step'] == "getuseragnetservice") {
+                if ($searching) {
                     sendmessage($from_id, $textinfo, $keyboardsettingManual, 'html');
                 } elseif ($datain == "productcheckdata") {
                     deletemessage($from_id, $message_id);
@@ -427,6 +382,7 @@ final class ServiceDetail
                 } else {
                     Editmessagetext($from_id, $message_id, $textinfo, $keyboardsettingManual);
                 }
+                \Faoxima\Telegram\Feedback\Reactions::accepted();
                 return;
             }
             $nameconfig = "";
@@ -458,7 +414,7 @@ final class ServiceDetail
             $statusremoveserveice = \Faoxima\Services\Panels\PanelFeatures::panel_feature_enabled($nameloc['Service_location'], 'refund') ? "on" : "off";
             if (!in_array($status, ["active", "on_hold", "disabled", "Unknown"])) {
                 $textinfo = "وضعیت سرویس : <b>$status_var</b>
-👤 نام کاربری سرویس : <code>{$DataUserOut['username']}</code>
+👤 نام کاربری سرویس : <code>{$displayServiceUsername}</code>
 🌍 موقعیت سرویس :{$nameloc['Service_location']}
 نام محصول :{$nameloc['name_product']}
 
@@ -472,27 +428,24 @@ final class ServiceDetail
 
 $nameconfig";
 
-                $keyboardsetting = [
-                    'inline_keyboard' => [
-                        [
-                            ['text' => $textbotlang['users']['extend']['title'], 'callback_data' => 'extend_' . $username],
-                            ['text' => $textbotlang['users']['Extra_volume']['sellextra'], 'callback_data' => 'Extra_volume_' . $username],
-                        ],
-                        [
-                            ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_delete'), 'callback_data' => 'removeauto-' . $username],
-                            ['text' => $textbotlang['users']['Extra_time']['title'], 'callback_data' => 'Extra_time_' . $username],
-                        ],
-                        [
-                            ['text' => $textbotlang['users']['stateus']['backlist'], 'callback_data' => 'backorder'],
-                        ]
-                    ]
+                $_rx_inactive_buttons = [
+                    'extend' => ['text' => $textbotlang['users']['extend']['title'], 'callback_data' => 'extend_' . $username],
+                    'Extra_volume' => ['text' => $textbotlang['users']['Extra_volume']['sellextra'], 'callback_data' => 'Extra_volume_' . $username],
+                    'removeservice' => ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_delete'), 'callback_data' => 'removeauto-' . $username],
+                    'Extra_time' => ['text' => $textbotlang['users']['Extra_time']['title'], 'callback_data' => 'Extra_time_' . $username],
+                    'backorder' => ['text' => $textbotlang['users']['stateus']['backlist'], 'callback_data' => 'backorder'],
                 ];
                 if ($statustimeextra == "offtimeextraa")
-                    unset($keyboardsetting['inline_keyboard'][1][1]);
+                    unset($_rx_inactive_buttons['Extra_time']);
                 if ($marzbanstatusextra == "offextra")
-                    unset($keyboardsetting['inline_keyboard'][0][1]);
-                $keyboardsetting['inline_keyboard'] = array_values($keyboardsetting['inline_keyboard']);
-                $keyboardsetting = json_encode($keyboardsetting);
+                    unset($_rx_inactive_buttons['Extra_volume']);
+                if (is_array($marzban) && ($marzban['type'] ?? '') === 'connector') {
+                    $rxConnectorOff = \Faoxima\Services\Panels\Drivers\Connector::unavailableActions($marzban, is_array($DataUserOut) ? $DataUserOut : null);
+                    if (in_array('renew', $rxConnectorOff, true)) unset($_rx_inactive_buttons['extend']);
+                    if (in_array('extra_volume', $rxConnectorOff, true)) unset($_rx_inactive_buttons['Extra_volume']);
+                    if (in_array('extra_time', $rxConnectorOff, true)) unset($_rx_inactive_buttons['Extra_time']);
+                }
+                $keyboardsetting = json_encode(['inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('service', $_rx_inactive_buttons, [['extend', 'Extra_volume'], ['removeservice', 'Extra_time'], ['backorder']])]);
             } else {
                 $marzbancount = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "status", "active", "count");
                 if ($DataUserOut['status'] == "active") {
@@ -595,6 +548,21 @@ $nameconfig";
                     unset($keyboarddate['Extra_volume']);
                     unset($keyboarddate['extend']);
                 }
+                if ($marzban['type'] == "connector") {
+                    $rxConnectorOff = \Faoxima\Services\Panels\Drivers\Connector::unavailableActions($marzban, is_array($DataUserOut) ? $DataUserOut : null);
+                    $rxConnectorButtons = ['renew' => 'extend', 'extra_volume' => 'Extra_volume', 'extra_time' => 'Extra_time', 'toggle_status' => 'changestatus', 'changelink' => 'changelink'];
+                    foreach ($rxConnectorButtons as $rxConnectorAction => $rxConnectorButton) {
+                        if (in_array($rxConnectorAction, $rxConnectorOff, true)) {
+                            unset($keyboarddate[$rxConnectorButton]);
+                        }
+                    }
+                    if (($marzban['sublink'] ?? '') !== "onsublink") {
+                        unset($keyboarddate['linksub']);
+                    }
+                    if (($marzban['config'] ?? '') !== "onconfig") {
+                        unset($keyboarddate['config']);
+                    }
+                }
                 if ($statusremoveserveice == "off")
                     unset($keyboarddate['removeservice']);
                 if ($statusshowconfig == "offconfig")
@@ -630,27 +598,30 @@ $nameconfig";
                     $_rx_svc_styles = $_rx_svc_styles + rx_getKeyboardDefaultStyles('service');
                 }
                 $tempArray = [];
-                $keyboardsetting = ['inline_keyboard' => []];
+                $_rx_svc_buttons = [];
+                $_rx_svc_default = [];
                 foreach ($keyboarddate as $_rx_svc_key => $keyboardtext) {
                     $_rx_svc_btn = ['text' => $keyboardtext['text'], 'callback_data' => $keyboardtext['callback_data'] . $username, '_rxcolor' => 'service:' . $nameloc['id_invoice'] . ':' . $_rx_svc_key];
                     if (!empty($_rx_svc_styles[$_rx_svc_key]) && $_rx_svc_styles[$_rx_svc_key] !== 'default') {
                         $_rx_svc_btn['style'] = $_rx_svc_styles[$_rx_svc_key];
                     }
-                    $tempArray[] = $_rx_svc_btn;
+                    $_rx_svc_buttons[$_rx_svc_key] = $_rx_svc_btn;
+                    $tempArray[] = $_rx_svc_key;
                     if (count($tempArray) == 2 or $keyboardtext['text'] == \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_refresh_info')) {
-                        $keyboardsetting['inline_keyboard'][] = $tempArray;
+                        $_rx_svc_default[] = $tempArray;
                         $tempArray = [];
                     }
                 }
                 if (count($tempArray) > 0) {
-                    $keyboardsetting['inline_keyboard'][] = $tempArray;
+                    $_rx_svc_default[] = $tempArray;
                 }
                 $_rx_back_btn = ['text' => $textbotlang['users']['stateus']['backlist'], 'callback_data' => 'backorder'];
                 if (!empty($_rx_svc_styles['backorder']) && $_rx_svc_styles['backorder'] !== 'default') {
                     $_rx_back_btn['style'] = $_rx_svc_styles['backorder'];
                 }
-                $keyboardsetting['inline_keyboard'][] = [$_rx_back_btn];
-                $keyboardsetting = json_encode($keyboardsetting);
+                $_rx_svc_buttons['backorder'] = $_rx_back_btn;
+                $_rx_svc_default[] = ['backorder'];
+                $keyboardsetting = json_encode(['inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('service', $_rx_svc_buttons, $_rx_svc_default)]);
                 $subLastUserAgent = trim((string)($DataUserOut['sub_last_user_agent'] ?? ''));
                 $subClientLine = $subLastUserAgent !== '' && strcasecmp($subLastUserAgent, 'Faoxima-Mini/1.0') !== 0
                     ? \Faoxima\Telegram\Support\MessageTemplates::get('service_info_client_line', ['client' => $subLastUserAgent])
@@ -675,7 +646,7 @@ $nameconfig";
 📅 تاریخ اتمام : {expire_date} ({days_left})";
                 $textinfo_replacements = [
                     '{status}' => $status_var,
-                    '{username}' => $DataUserOut['username'],
+                    '{username}' => $displayServiceUsername,
                     '{location}' => $nameloc['Service_location'],
                     '{product}' => $nameloc['name_product'],
                     '{traffic}' => $LastTraffic,
@@ -782,6 +753,16 @@ $nameconfig";
                         }
                     }
                 }
+            } elseif (($marzban['type'] ?? '') == "zagros") {
+                $zagrosIpLimitConfigured = intval($nameloc['ip_limit'] ?? 0);
+                $zagrosHwidLimitConfigured = intval($nameloc['hwid_limit'] ?? 0);
+                if ($zagrosIpLimitConfigured > 0) {
+                    $zagrosIpLimitText = \Faoxima\Telegram\Support\MessageTemplates::get('service_info_user_count', ['count' => $zagrosIpLimitConfigured]);
+                    $textinfo .= "\n" . \Faoxima\Telegram\Support\MessageTemplates::get('service_info_line_user_limit', [], ['limit' => $zagrosIpLimitText]);
+                }
+                if ($zagrosHwidLimitConfigured > 0) {
+                    $textinfo .= "\n" . \Faoxima\Telegram\Support\MessageTemplates::get('service_preview_line_device_limit', ['count' => $zagrosHwidLimitConfigured]);
+                }
             } elseif (($marzban['type'] ?? '') == "pasarguard") {
                 $pasarguardHwidLimitConfigured = intval($DataUserOut['hwid_limit'] ?? 0);
                 if ($pasarguardHwidLimitConfigured > 0 && method_exists(\Faoxima\Services\Panels\Drivers\PasarGuard::class, 'pasarguardGetUserHwids')) {
@@ -838,7 +819,13 @@ $nameconfig";
                     }
                 }
             }
-            if ($user['step'] == "getuseragnetservice") {
+            $refreshingCard = $refreshing && $callbackHasPhoto;
+            if (($selectedService || $refreshingCard) && is_array($marzban) && is_array($DataUserOut)
+                && self::sendServiceCard($from_id, $marzban, $nameloc, $DataUserOut, $textinfo, $keyboardsetting, $refreshingCard ? (int) $message_id : 0)) {
+                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                return;
+            }
+            if ($searching) {
                 sendmessage($from_id, $textinfo, $keyboardsetting, 'html');
             } elseif ($datain == "productcheckdata") {
                 deletemessage($from_id, $message_id);
@@ -847,9 +834,33 @@ $nameconfig";
                 Editmessagetext($from_id, $message_id, $textinfo, $keyboardsetting);
             }
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             return;
         }
 
         return true;
+    }
+
+    private static function sendServiceCard($chatId, array $panel, array $invoice, array $panelData, string $details, string $keyboard, int $previousPhotoId): bool
+    {
+        $path = InfoCards::nm_renderInfoCardForInvoice($panel, $invoice['username'], $invoice['id_invoice'], $chatId, panelData: $panelData);
+        if ($path === null) {
+            return false;
+        }
+        try {
+            rxSendMediaWithCaption('sendphoto', [
+                'chat_id' => $chatId,
+                'photo' => new CURLFile($path),
+                'caption' => $details,
+                'parse_mode' => 'HTML',
+                'reply_markup' => $keyboard,
+            ], null, $delivery, true);
+            if ($previousPhotoId > 0 && $delivery['delivery_status'] === 'completed') {
+                deletemessage($chatId, $previousPhotoId);
+            }
+            return $delivery['delivery_status'] !== 'failed';
+        } finally {
+            @unlink($path);
+        }
     }
 }

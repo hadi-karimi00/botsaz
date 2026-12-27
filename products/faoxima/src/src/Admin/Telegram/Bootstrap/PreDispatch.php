@@ -64,6 +64,22 @@ final class PreDispatch
             return;
         }
 
+        if (\Faoxima\Admin\Telegram\ReactionAdmin::handleUpdate($from_id, $datain ?? '', $user, ($adminrulecheck['rule'] ?? '') === "administrator", $callback_query_id ?? null)) {
+            return;
+        }
+
+        if (\Faoxima\Admin\Telegram\BlufoxAdmin::handle([
+            'from_id' => $from_id,
+            'datain' => $datain ?? '',
+            'update' => $update ?? [],
+            'user' => $user ?? [],
+            'rule' => $adminrulecheck['rule'] ?? '',
+            'callback_query_id' => $callback_query_id ?? '',
+            'message_id' => $message_id ?? 0,
+        ])) {
+            return;
+        }
+
         if (method_exists(\Faoxima\Admin\Telegram\ReceiptVerificationAdmin::class, 'rx_sbv_admin_handle')
             && \Faoxima\Admin\Telegram\ReceiptVerificationAdmin::rx_sbv_admin_handle([
                 'from_id' => $from_id,
@@ -75,6 +91,18 @@ final class PreDispatch
                 'callback_query_id' => $callback_query_id ?? '',
                 'message_id' => $message_id ?? 0,
             ])) {
+            return;
+        }
+
+        if (\Faoxima\Admin\Telegram\ProductWizard::handleUpdate($from_id, $datain ?? '', $text ?? '', $user, ($adminrulecheck['rule'] ?? '') === "administrator")) {
+            return;
+        }
+
+        if (\Faoxima\Admin\Telegram\CodeManager::handleUpdate($from_id, $datain ?? '', $text ?? '', $user, ($adminrulecheck['rule'] ?? '') === "administrator")) {
+            return;
+        }
+
+        if (\Faoxima\Admin\Telegram\TutorialManager::handleUpdate($from_id, $datain ?? '', $text ?? '', $update ?? [], $user, ($adminrulecheck['rule'] ?? '') === "administrator")) {
             return;
         }
 

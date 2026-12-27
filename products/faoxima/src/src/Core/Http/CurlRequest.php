@@ -60,14 +60,29 @@ class CurlRequest {
         $lastError = '';
         $response = false;
         $httpCode  = 0;
+        $monitored = \Faoxima\Services\Panels\PanelHttp::faoxima_panel_monitor_remaining() !== null;
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+        $remaining = $monitored ? \Faoxima\Services\Panels\PanelHttp::faoxima_panel_monitor_remaining() : null;
+        if ($remaining !== null && $remaining < 0.25) {
+            return [
+                'status' => 0,
+                'body' => false,
+                'error' => 'Operation timed out: the monitoring deadline was exhausted before the request could start',
+                'errno' => CURLE_OPERATION_TIMEDOUT,
+                'uncertain' => false,
+            ];
+        }
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $this->url);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $requestMethod);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, $connectTimeout);
         curl_setopt($ch, CURLOPT_TIMEOUT, $this->timeout);
+        if ($remaining !== null) {
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, (int) max(250, min($connectTimeout, $remaining) * 1000));
+            curl_setopt($ch, CURLOPT_TIMEOUT_MS, (int) max(250, min($this->timeout, $remaining) * 1000));
+        }
         curl_setopt($ch, CURLOPT_ENCODING, '');
         curl_setopt($ch, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
         curl_setopt($ch, CURLOPT_TCP_KEEPALIVE, 1);
@@ -78,9 +93,7 @@ class CurlRequest {
             curl_setopt($ch, $tlsOption, $tlsValue);
         }
 
-        if (function_exists('faoxima_apply_curl_proxy')) {
-            faoxima_apply_curl_proxy($ch, 'panel');
-        }
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $this->url);
 
         $finalHeaders = $this->prepareHeaders();
         if (!empty($finalHeaders)) {
@@ -102,9 +115,9 @@ class CurlRequest {
         $curlErrno = curl_errno($ch);
         if ($curlErrno) {
             $lastError = curl_error($ch);
-            curl_close($ch);
+            unset($ch);
             $isTimeout = stripos($lastError, 'timed out') !== false || stripos($lastError, 'Operation timed out') !== false || $curlErrno === CURLE_OPERATION_TIMEDOUT;
-            if ($idempotent && $attempt < $maxAttempts && $isTimeout) {
+            if ($idempotent && $attempt < $maxAttempts && $isTimeout && (!$monitored || \Faoxima\Services\Panels\PanelHttp::faoxima_panel_monitor_remaining() > 1.5)) {
                 continue;
             }
             $uncertain = !$idempotent && (
@@ -126,7 +139,7 @@ class CurlRequest {
                 'uncertain' => $uncertain,
             ];
         }
-        curl_close($ch);
+        unset($ch);
         break;
         }
 

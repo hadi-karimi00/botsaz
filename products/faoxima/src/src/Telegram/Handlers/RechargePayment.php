@@ -3,6 +3,8 @@
 namespace Faoxima\Telegram\Handlers;
 
 use Faoxima\Payments\Settlement\PendingInvoices;
+use Faoxima\Payments\Settlement\PendingInvoiceLookupFailed;
+use Faoxima\Telegram\Support\MessageTemplates;
 use Throwable;
 
 /**
@@ -52,13 +54,13 @@ final class RechargePayment
         switch ($telegramRoute) {
         case 'recharge_payment':
             if (isset($update['message']) && empty($datain)) { return; }
-            if (\Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::isNewInvoiceSelection($datain) && !\Faoxima\Payments\Gateways\Tetraminator\BotRuntime::tetraminatorBotGuard($from_id)) {
+            if (\Faoxima\Payments\Gateways\Tetraminator\PaymentOrders::isNewInvoiceSelection($datain) && !\Faoxima\Payments\Gateways\Tetraminator\BotRuntime::tetraminatorBotGuard($from_id, null, (string) $datain, (array) $user)) {
                 if (!empty($callback_query_id)) {
                     telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id]);
                 }
                 return;
             }
-            if (!preg_match('/^sbv(resume|cancel)_\w+$/', (string) $datain) && !\Faoxima\Orders\Checkout\CheckoutRuntime::rx_ck_bot_payment_guard($user, $message_id)) { return; }
+            if (!preg_match('/^(?:sbv(?:resume|cancel)|cc(?:resume|drop))_\w+$/', (string) $datain) && !\Faoxima\Orders\Checkout\CheckoutRuntime::rx_ck_bot_payment_guard($user, $message_id)) { return; }
             $method = (string) $datain;
             $gatewayMethods = PendingInvoices::rx_gateway_payment_method_map();
             $lockName = null;
@@ -71,21 +73,43 @@ final class RechargePayment
                     $locked = false;
                 }
                 if (!$locked) {
-                    sendmessage($from_id, '⏳ فاکتور پرداخت در حال بررسی است. لطفاً کمی بعد دوباره تلاش کنید.', $keyboard, 'HTML');
+                    self::sendInvoiceRetry($from_id, $method, 'payment_gateway_invoice_busy', $callback_query_id);
                     return;
                 }
             }
 
             try {
-                if ($lockName !== null && self::stopForExistingInvoice($pdo, $method, (string) $from_id, $user, $keyboard)) {
+                if ($lockName !== null && self::stopForExistingInvoice($pdo, $method, (string) $from_id, $user)) {
                     return;
                 }
             $__chargeBonus = is_callable([\Faoxima\Cashback\ChargeBonus::class, 'pendingChargeBonus']) ? \Faoxima\Cashback\ChargeBonus::pendingChargeBonus($user) : 0;
-            if ($datain == "cart_to_offline") {
+            if ($datain === 'cart_pv_link') {
+                $active = \Faoxima\Payments\Receipts\CardInvoiceState::blocking($pdo, (string) $from_id);
+                if ($active !== null) {
+                    \Faoxima\Telegram\Support\OpenInvoiceNotice::show($pdo, $from_id, $message_id, $active['report'], $datain, \Faoxima\Telegram\Support\OpenInvoiceNotice::context((array) $user));
+                    return;
+                }
+                $contact = ltrim((string) \Faoxima\Core\Database\Db::getPaySettingValue('CartDirect'), '@');
+                if (\Faoxima\Core\Database\Db::getPaySettingValue('Cartstatus') === 'oncard'
+                    && \Faoxima\Core\Database\Db::getPaySettingValue('Cartstatuspv') === 'oncardpv'
+                    && (int) ($user['cardpayment'] ?? 1) === 1 && preg_match('/^[A-Za-z0-9_]+$/D', $contact)) {
+                    sendmessage($from_id, MessageTemplates::get('payment_open_card_handoff'), json_encode(['inline_keyboard' => [[
+                        ['text' => MessageTemplates::plain('payment_btn_gateway_invoice_continue'), 'url' => 'https://t.me/' . $contact],
+                    ]]], JSON_UNESCAPED_UNICODE), 'HTML');
+                }
+                return;
+            } elseif ($datain === 'paymentnotverify') {
+                $orderId = PendingInvoices::findRecentInvoice($pdo, (string) $from_id, 'paymentnotverify', null, 30);
+                $pending = $orderId !== null ? \Faoxima\Payments\Settlement\InvoiceActions::find($pdo, (string) $from_id, $orderId) : null;
+                if ($pending !== null) {
+                    PendingInvoices::rx_send_pending_gateway_invoice_notice($from_id, $message_id, $pending, 'paymentnotverify');
+                }
+                return;
+            } elseif ($datain == "cart_to_offline") {
                 if (\Faoxima\Telegram\Handlers\Gateways\Card::handle(_cc_insert_err: $_cc_insert_err ?? null, _rx_payrcpt_styles: $_rx_payrcpt_styles ?? null, admin_ids: $admin_ids ?? null, backuser: $backuser ?? null, callback_query_id: $callback_query_id ?? null, connect: $connect ?? null, data: $data, datatextbot: $datatextbot ?? null, from_id: $from_id ?? null, invoice: $invoice, keyboard: $keyboard ?? null, message_id: $message_id, pdo: $pdo ?? null, randomString: $randomString, sendresidcart: $sendresidcart, setting: $setting ?? null, stmt: $stmt, textbotlang: $textbotlang ?? null, textcart: $textcart, user: $user ?? null) !== true) {
                     return;
                 }
-            } elseif (preg_match('/^rxpgw_cancel_(zarinpal|plisio|nowpayment|iranpay2|tonpay|blupal|atlaspay|cubepay|variza|abangateway)_(\w+)$/', (string) $datain, $rxPgwMatch)) {
+            } elseif (preg_match('/^rxpgw_cancel_(zarinpal|plisio|nowpayment|iranpay2|tonpay|blupal|atlaspay|cubepay|variza|abangateway|residesh)_(\w+)$/', (string) $datain, $rxPgwMatch)) {
                 if (\Faoxima\Telegram\Handlers\Gateways\CancelGateway::handle(callback_query_id: $callback_query_id ?? null, from_id: $from_id ?? null, message_id: $message_id ?? null, rxPgwMatch: $rxPgwMatch ?? null) !== true) {
                     return;
                 }
@@ -117,6 +141,14 @@ final class RechargePayment
                 if (\Faoxima\Telegram\Handlers\Gateways\Tetraminator::handle(__chargeBonus: $__chargeBonus ?? null, connect: $connect ?? null, data: $data, datatextbot: $datatextbot ?? null, from_id: $from_id ?? null, keyboard: $keyboard ?? null, message_id: $message_id, payment: $payment, pdo: $pdo ?? null, randomString: $randomString, stmt: $stmt, textbotlang: $textbotlang ?? null, user: $user ?? null) !== true) {
                     return;
                 }
+            } elseif (preg_match('/^cgw_pay_([a-z][a-z0-9_]{2,31})$/D', (string) $datain, $customGatewayMatch)) {
+                if (\Faoxima\Telegram\Handlers\Gateways\CustomGateway::handle(__chargeBonus: $__chargeBonus ?? 0, from_id: $from_id ?? null, gatewayKey: $customGatewayMatch[1], keyboard: $keyboard ?? null, message_id: $message_id, pdo: $pdo ?? null, randomString: $randomString, textbotlang: $textbotlang ?? null, user: $user ?? null) !== true) {
+                    return;
+                }
+            } elseif ($datain == "blufox") {
+                if (\Faoxima\Telegram\Handlers\Gateways\Blufox::handle(__chargeBonus: $__chargeBonus ?? 0, from_id: $from_id ?? null, keyboard: $keyboard ?? null, message_id: $message_id, pdo: $pdo ?? null, randomString: $randomString, textbotlang: $textbotlang ?? null, user: $user ?? null) !== true) {
+                    return;
+                }
             } elseif ($datain == "blupal") {
                 if (\Faoxima\Telegram\Handlers\Gateways\Blupal::handle(connect: $connect ?? null, data: $data, datatextbot: $datatextbot ?? null, errorreport: $errorreport ?? null, from_id: $from_id ?? null, invoice: $invoice, keyboard: $keyboard ?? null, message_id: $message_id, payment: $payment, randomString: $randomString, setting: $setting ?? null, stmt: $stmt, textbotlang: $textbotlang ?? null, user: $user ?? null, username: $username ?? null) !== true) {
                     return;
@@ -135,6 +167,10 @@ final class RechargePayment
                 }
             } elseif ($datain == "abangateway") {
                 if (\Faoxima\Telegram\Handlers\Gateways\Abangateway::handle(connect: $connect ?? null, data: $data, datatextbot: $datatextbot ?? null, errorreport: $errorreport ?? null, from_id: $from_id ?? null, invoice: $invoice, keyboard: $keyboard ?? null, message_id: $message_id, payment: $payment, randomString: $randomString, setting: $setting ?? null, stmt: $stmt, textbotlang: $textbotlang ?? null, user: $user ?? null, username: $username ?? null) !== true) {
+                    return;
+                }
+            } elseif ($datain == "residesh") {
+                if (\Faoxima\Telegram\Handlers\Gateways\Residesh::handle(connect: $connect ?? null, data: $data, datatextbot: $datatextbot ?? null, errorreport: $errorreport ?? null, from_id: $from_id ?? null, invoice: $invoice, keyboard: $keyboard ?? null, message_id: $message_id, payment: $payment, randomString: $randomString, setting: $setting ?? null, stmt: $stmt, textbotlang: $textbotlang ?? null, user: $user ?? null, username: $username ?? null) !== true) {
                     return;
                 }
             } elseif ($datain == "digitaltron") {
@@ -177,6 +213,9 @@ final class RechargePayment
                     }
                 }
             }
+            } catch (PendingInvoiceLookupFailed $e) {
+                self::sendInvoiceRetry($from_id, $method, 'payment_gateway_invoice_lookup_failed', $callback_query_id);
+                return;
             } finally {
                 if ($lockName !== null) {
                     PendingInvoices::releaseCreationLock($pdo, $lockName);
@@ -188,7 +227,19 @@ final class RechargePayment
         return true;
     }
 
-    private static function stopForExistingInvoice(\PDO $pdo, string $method, string $userId, array $user, $keyboard): bool
+    private static function sendInvoiceRetry($userId, string $method, string $template, $callbackQueryId): void
+    {
+        if (!empty($callbackQueryId)) {
+            telegram('answerCallbackQuery', ['callback_query_id' => $callbackQueryId]);
+        }
+        $button = rx_payment_button($method, 'retry', [
+            'text' => MessageTemplates::plain('payment_btn_gateway_invoice_retry'),
+            'callback_data' => $method,
+        ]);
+        sendmessage($userId, MessageTemplates::get($template), json_encode(['inline_keyboard' => [[$button]]], JSON_UNESCAPED_UNICODE), 'HTML');
+    }
+
+    private static function stopForExistingInvoice(\PDO $pdo, string $method, string $userId, array $user): bool
     {
         try {
             if ($method === 'iranpay2') {
@@ -202,15 +253,17 @@ final class RechargePayment
             }
         } catch (Throwable $e) {
             error_log('[payment invoice lookup] ' . $e->getMessage());
-            sendmessage($userId, '⏳ بررسی فاکتور پرداخت موقتاً ممکن نیست. لطفاً کمی بعد دوباره تلاش کنید.', $keyboard, 'HTML');
-            return true;
+            throw new PendingInvoiceLookupFailed('Recent payment invoice lookup failed.', 0, $e);
         }
         if ($pendingOrder === null) {
             return false;
         }
 
-        $orderCode = htmlspecialchars($pendingOrder, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        sendmessage($userId, "⏳ برای ادامه، فاکتور قبلی را در ربات یا مینی‌اپ باز کنید.\nکد پیگیری <code>{$orderCode}</code>", $keyboard, 'HTML');
+        $report = \Faoxima\Payments\Settlement\InvoiceActions::find($pdo, $userId, $pendingOrder);
+        if ($report === null) {
+            return false;
+        }
+        \Faoxima\Telegram\Support\OpenInvoiceNotice::show($pdo, $userId, 0, $report, $method, \Faoxima\Telegram\Support\OpenInvoiceNotice::context($user));
         return true;
     }
 }

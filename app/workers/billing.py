@@ -12,6 +12,7 @@ from arq import cron
 from arq.connections import RedisSettings
 from sqlalchemy import select
 
+from app.bot.broadcast import campaign_tick
 from app.bot.rich import deliver
 from app.core.config import get_settings
 from app.core.crypto import decrypt
@@ -38,7 +39,7 @@ async def _notify(user_id: int, text: str) -> None:
 
 async def _hourly(session, inst, now):
     plan = await session.get(Plan, inst.plan_id)
-    price = Decimal(plan.hourly_price_usd)
+    price = Decimal(plan.hourly_price_toman)
     if inst.status == "suspended":
         balance = await wallet_svc.get_balance(session, inst.user_id)
         if balance < price * (plan.min_balance_hours or 48):
@@ -145,7 +146,7 @@ async def billing_tick(ctx) -> None:
 
 class WorkerSettings:
     functions = [billing_tick]
-    cron_jobs = [cron(billing_tick, minute=set(range(60)), second=0, run_at_startup=True)]
+    cron_jobs = [cron(campaign_tick, second=set(range(0,60,10))), cron(billing_tick, minute=set(range(60)), second=0, run_at_startup=True)]
     redis_settings = RedisSettings(
         host=S.redis_host, port=S.redis_port,
         password=S.redis_password or None, database=0,

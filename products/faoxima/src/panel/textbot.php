@@ -750,6 +750,7 @@ unset($adminWebPage);
         }
         .rich-preview__bubble a { color: #6ab2f2; pointer-events: none; }
         .rich-preview__hint { font-size: 11px; color: var(--text-muted); margin-top: 6px; }
+        .rich-vars { margin: 0 0 10px; }
         .rich-placeholders {
             margin-top: 8px;
             font-size: 11.5px;
@@ -992,11 +993,13 @@ unset($adminWebPage);
                         <?php foreach ($items as $row):
                             $k = (string)$row['id_text'];
                             $v = (string)$row['text'];
+                            $label = \Faoxima\Telegram\Support\MessageTemplates::label($k);
                             $richEligibility = \Faoxima\Admin\Web\Support\TextbotEdge::fx_textbot_rich_eligibility($k);
                             $richJson = isset($richStates[$k]) ? \Faoxima\Admin\Web\Support\TextbotEdge::fx_textbot_rich_state_decode_storage((string)$richStates[$k]) : '';
                         ?>
                             <div class="text-row"
                                  data-search-key="<?php echo htmlspecialchars($k . ($k === 'text_custom_price_summary' ? ' خلاصه قیمت سرویس دلخواه مبلغ کل قیمت هر گیگ افزایش قیمت بر اساس مدت خرید تمدید تحویل' : ''), ENT_QUOTES, 'UTF-8'); ?>"
+                                 data-search-label="<?php echo htmlspecialchars($label, ENT_QUOTES, 'UTF-8'); ?>"
                                  data-search-text="<?php echo htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); ?>"
                                  data-search-category="<?php echo htmlspecialchars(\Faoxima\Admin\Web\Pages\TextbotRequestHelpers::faoxima_tab_title($tabKey, $categories), ENT_QUOTES, 'UTF-8'); ?>">
                                 <code class="text-key">
@@ -1015,12 +1018,28 @@ unset($adminWebPage);
                                         <button type="button" class="btn btn-outline btn-sm" onclick="openTextEditor('text_custom_price_summary')">ویرایش متن مبلغ کل و قیمت هر گیگ</button>
                                         <span class="text-key__hint">برای تعیین جای خلاصهٔ قیمت، متغیر زیر را در متن یا جدول قرار دهید:</span>
                                         <span class="text-key__hint" dir="ltr">{custom_price_summary}</span>
+                                        <span class="text-key__hint">برای نمایش تخفیف ویژه، متغیرهای زیر را کنار جملهٔ آمادهٔ پرداخت (در همان خانهٔ جدول) بنویسید؛ در خرید بدون تخفیف ویژه، کل سطری که این متغیرها در آن است حذف می‌شود:</span>
+                                        <span class="text-key__hint" dir="ltr">{base_price}, {discount_percent}</span>
                                     <?php endif; ?>
-                                    <?php if (\Faoxima\Telegram\Support\MessageTemplates::has($k)): ?>
-                                        <span class="text-key__hint"><?php echo htmlspecialchars(\Faoxima\Telegram\Support\MessageTemplates::label($k), ENT_QUOTES, 'UTF-8'); ?></span>
+                                    <?php if ($label !== ''): ?>
+                                        <span class="text-key__hint"><?php echo htmlspecialchars($label, ENT_QUOTES, 'UTF-8'); ?></span>
                                         <?php $rxMsgVars = array_keys(\Faoxima\Telegram\Support\MessageTemplates::variables($k)); if ($rxMsgVars): ?>
                                             <span class="text-key__hint" dir="ltr"><?php echo htmlspecialchars(implode(", ", array_map(static function ($n) { return "{" . $n . "}"; }, $rxMsgVars)), ENT_QUOTES, 'UTF-8'); ?></span>
                                         <?php endif; ?>
+                                    <?php endif; ?>
+                                    <?php if ($k === 'text_cart_auto'): ?>
+                                        <span class="text-key__badge">قدیمی؛ در مسیر فعلی خوانده نمی‌شود</span>
+                                        <span class="text-key__hint">متن کارت‌به‌کارت از «text_cart» و راهنمای تأیید خودکار واریز از کلید «راهنمای پرداخت با تأیید خودکار (ForApp)» در تب «تأیید خودکار واریز» تأمین می‌شود. متن ذخیره‌شدهٔ این کلید حذف نشده است.</span>
+                                    <?php endif; ?>
+                                    <?php if ($k === 'dyn_ck_select_method'): ?>
+                                        <span class="text-key__badge">فقط جایگزین؛ کنترل فعال نیست</span>
+                                        <span class="text-key__hint">پیام انتخاب روش پرداخت پس از تایید سهم کیف پول از کلید «jsontext.users.sell.None-credit» خوانده می‌شود و این کلید فقط در نبود آن استفاده می‌شود.</span>
+                                    <?php endif; ?>
+                                    <?php if (strcasecmp($k, 'jsontext.users.sell.None-credit') === 0): ?>
+                                        <span class="text-key__hint">پیام انتخاب روش پرداخت پس از تایید سهم کیف پول در سفارش‌ها و پرداخت‌ها؛ کنترل فعال این پیام همین کلید است.</span>
+                                    <?php endif; ?>
+                                    <?php if ($k === 'payment_forapp_auto_verification'): ?>
+                                        <span class="text-key__hint">برای نمایش مبالغ به‌صورت جدول، در ویرایشگر یک جدول اضافه کنید و متغیرهای مبلغ را داخل خانه‌ها قرار دهید؛ دکمهٔ «کپی مبلغ به ریال» مقدار عددی دقیق را جدا از قالب پیام کپی می‌کند. قالب‌های قدیمی دارای نقل‌قول یا کد دور مبالغ هنگام ارسال به‌صورت متن ساده نمایش داده می‌شوند و متن ذخیره‌شده تغییر نمی‌کند.</span>
                                     <?php endif; ?>
                                     <?php if ($k === 'text_start'): ?>
                                         <span class="text-key__hint" dir="ltr"><?php echo '{name}, {first_name}, {last_name}, {username}, {shanase}, {referral_code}, {phone}, {register_date}, {balance}, {order_count}, {payment_count}, {affiliate_count}, {group}, {date_now}, {time_now}, {time}, {version}'; ?></span>
@@ -1041,11 +1060,17 @@ unset($adminWebPage);
                                         data-rich-tables="<?php echo $richEligibility['tables'] ? '1' : '0'; ?>"
                                         data-rich-kind="<?php echo htmlspecialchars($richEligibility['kind'], ENT_QUOTES, 'UTF-8'); ?>"
                                         data-rich-reason="<?php echo htmlspecialchars($richEligibility['reason'], ENT_QUOTES, 'UTF-8'); ?>"
-                                        data-vars="<?php echo htmlspecialchars(json_encode(\Faoxima\Telegram\Support\MessageTemplates::variables($k), JSON_UNESCAPED_UNICODE | JSON_FORCE_OBJECT), ENT_QUOTES, 'UTF-8'); ?>"
+                                        data-vars="<?php echo htmlspecialchars(json_encode(\Faoxima\Admin\Web\Pages\TextbotRequestHelpers::faoxima_text_variables($k), JSON_UNESCAPED_UNICODE | JSON_FORCE_OBJECT), ENT_QUOTES, 'UTF-8'); ?>"
                                         rows="1" readonly autocomplete="off" onfocus="openTextEditor(this.dataset.key)" onclick="openTextEditor(this.dataset.key)">
 <?php echo htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); ?></textarea>
                                 <input type="hidden" id="rich-<?php echo htmlspecialchars($k, ENT_QUOTES); ?>" data-rich-key="<?php echo htmlspecialchars($k, ENT_QUOTES); ?>" data-orig="<?php echo htmlspecialchars($richJson, ENT_QUOTES, 'UTF-8'); ?>" value="<?php echo htmlspecialchars($richJson, ENT_QUOTES, 'UTF-8'); ?>">
                                 <div style="display:flex; flex-direction:column; gap:6px;">
+                                    <?php if ($tabKey === 'msg_pay_blufox'): ?>
+                                        <button type="button" class="btn btn-sm btn-outline"
+                                                onclick='openTextEditor(<?php echo json_encode($k, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT); ?>)'>
+                                            ویرایش متن
+                                        </button>
+                                    <?php endif; ?>
                                     <button type="button" class="btn btn-sm btn-soft-danger text-row__delete" aria-pressed="false"
                                             onclick='deleteKey(<?php echo json_encode($k, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_QUOT); ?>)'
                                             title="حذف این کلید">
@@ -1271,6 +1296,7 @@ unset($adminWebPage);
         </div>
         <div class="rich-layout">
             <div class="rich-editor-pane">
+                <div class="edit-vars rich-vars" id="richVars" hidden></div>
                 <div class="rich-blocks" id="richBlocks"></div>
                 <div class="rich-addbar">
                     <button type="button" class="fmt-btn rich-add-text" data-rich-block="p">＋ افزودن متن</button>
@@ -1401,6 +1427,36 @@ function renderEditVars(src) {
             area.focus();
             area.selectionStart = area.selectionEnd = start + token.length;
             area.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        host.appendChild(chip);
+    });
+}
+
+function renderRichVars(key) {
+    var host = document.getElementById('richVars');
+    if (!host) return;
+    var src = document.getElementById('ta-' + key);
+    var vars = {};
+    try { vars = JSON.parse((src && src.getAttribute('data-vars')) || '{}') || {}; } catch (e) { vars = {}; }
+    var names = Object.keys(vars);
+    host.textContent = '';
+    host.hidden = names.length === 0;
+    if (!names.length) return;
+    var title = document.createElement('span');
+    title.className = 'edit-vars__title';
+    title.textContent = 'متغیرهای قابل استفاده (مکان درج را در متن یا خانهٔ جدول انتخاب و سپس کلیک کنید):';
+    host.appendChild(title);
+    names.forEach(function (name) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'edit-vars__chip';
+        chip.dir = 'ltr';
+        chip.textContent = '{' + name + '}';
+        chip.title = String(vars[name] || '');
+        chip.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+        chip.addEventListener('click', function () {
+            if (richFocused && richFocused.isConnected && document.activeElement !== richFocused) richRestoreSelection();
+            richInsertHtml(rxEscHtml('{' + name + '}'));
         });
         host.appendChild(chip);
     });
@@ -3237,6 +3293,7 @@ function openRichEditor(key, source) {
         else note.textContent = '';
     }
     richRenderAll();
+    renderRichVars(key);
     openModal('modal-rich-text');
 }
 
@@ -3890,8 +3947,6 @@ function richApplyInline(command) {
         if (search) applySearch();
     }
 
-    if (items.length) selectCategory(items[0]);
-
     catSelectBox.addEventListener('click', function (ev) {
         ev.stopPropagation();
         catSelect.classList.toggle('open');
@@ -3923,7 +3978,9 @@ function richApplyInline(command) {
     rows.forEach(function (r) {
         r._searchFields = [
             normalizeSearchText(r.dataset.searchKey),
-            normalizeSearchText(r.dataset.searchText)
+            normalizeSearchText(r.dataset.searchText),
+            normalizeSearchText(r.dataset.searchLabel),
+            normalizeSearchText(r.dataset.searchCategory)
         ];
     });
     function applySearch() {
@@ -3968,6 +4025,11 @@ function richApplyInline(command) {
             applySearch();
         });
     });
+    if (items.length) {
+        var requestedTab = window.location.hash.slice(1);
+        var initialItem = Array.from(items).find(function (item) { return item.dataset.tab === requestedTab; });
+        selectCategory(initialItem || items[0]);
+    }
 })();
 </script>
 <script>window.FX_TEXTBOT_TEMP = <?php echo json_encode($tempStatus, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;</script>

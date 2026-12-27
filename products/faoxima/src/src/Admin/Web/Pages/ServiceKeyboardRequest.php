@@ -119,10 +119,12 @@ final class ServiceKeyboardRequest
                     'tonpay'           => '💠 تون‌پی',
                     'rialit'           => '💚 ریالیت',
                     'tetraminator'     => '💎 تترامیناتور',
+                    'blufox'           => '🦊 بلو فاکس',
                     'cubepay'          => '🟦 کیوب‌پی',
                     'blupal'           => '💙 بلوپال',
                     'variza'           => '💳 واریزا',
                     'abangateway'      => '💳 آبان گیت‌وی',
+                    'residesh'      => '💳 رسیدش',
                     'atlaspay'         => '🌐 اطلس‌پی',
                     'iranpay3'         => '🟢 ارزی ریالی ۳',
                     'aqayepardakht'    => '💜 آقای پرداخت',
@@ -163,7 +165,9 @@ final class ServiceKeyboardRequest
                     'pay_sendreceipt'  => '📤 ارسال رسید پرداخت',
                     'pay_done'         => '✅ پرداخت را انجام دادم',
                     'pay_cancel'       => '❌ انصراف از پرداخت',
-                    'pay_back'         => '◀️ بازگشت (پرداخت)',
+                    'pay_cancel_active'   => '❌ لغو پرداخت (راهنمای پرداخت فعال)',
+                    'pay_cancel_previous' => '❌ لغو پرداخت قبلی (اعلان پرداخت در انتظار)',
+                    'pay_back'       => '◀️ بازگشت (پرداخت)',
                     'pay_wallet_copy'  => '📋 کپی آدرس ولت',
                     'pay_card_copy'    => '💳 کپی شماره کارت',
                     'pay_check'        => '🔍 بررسی وضعیت پرداخت',
@@ -335,6 +339,24 @@ final class ServiceKeyboardRequest
                 ],
             ],
         ];
+
+        $currencyButtons = &$MENUS['invoice_copy_buttons']['buttons'];
+        $currencyPreview = [];
+        foreach (\Faoxima\Payments\Crypto\ManualCrypto::crypto_active_wallets() as $wallet) {
+            $currency = (string) $wallet['currency'];
+            if (!\Faoxima\Telegram\Keyboard\ButtonLayouts::allows('crypto_currency', $currency)) {
+                continue;
+            }
+            $key = 'currency_pick_' . $currency;
+            $currencyButtons[$key] ??= $currency;
+            $currencyPreview[$currency] = $currencyButtons[$key];
+        }
+        foreach (array_keys(\Faoxima\Payments\Crypto\ManualCrypto::crypto_supported_currencies()) as $currency) {
+            $key = 'currency_pick_' . $currency;
+            $currencyPreview[$currency] ??= $currencyButtons[$key] ?? $currency;
+        }
+        $MENUS['invoice_copy_buttons']['currency_preview'] = $currencyPreview;
+        unset($currencyButtons);
 
         $ALL_DB_KEYS = array_keys($MENUS);
         $ALL_DB_KEYS[] = 'button_items';

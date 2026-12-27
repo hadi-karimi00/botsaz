@@ -3,7 +3,7 @@
 namespace Faoxima\Admin\Telegram\Routing;
 
 /**
- * Handler stage. Inherited by value: $adminExecution, $adminrulecheck, $backadmin, $backuser, $callback_query_id, $connect, $datain, $from_id, $keyboardexportdata, $setting, $setting_panel, $text, $textbotlang, $user.
+ * Handler stage. Inherited by value: $adminExecution, $adminrulecheck, $backadmin, $backuser, $callback_query_id, $connect, $datain, $from_id, $keyboardexportdata, $message_id, $setting, $setting_panel, $text, $textbotlang, $user.
  * Inherited or exported by reference: $adminAction, $adminRouteMatched, $dataget, $filename, $id_invoice, $invoice, $result, $row, $value.
  * Returns true to continue the request pipeline, anything else stops it.
  */
@@ -25,6 +25,7 @@ final class ExportsAndOperationalSettings
         &$id_invoice,
         &$invoice,
         $keyboardexportdata,
+        $message_id,
         &$result,
         &$row,
         $setting,
@@ -53,13 +54,13 @@ final class ExportsAndOperationalSettings
             $adminAction = 4;
         } elseif ($datain == "cronjobs_back_settings" && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 5;
-        } elseif (preg_match('/^cronjob_config-([A-Za-z0-9_]+)$/', $datain, $rx_cron_cfg) && $adminrulecheck['rule'] == "administrator") {
+        } elseif (preg_match('/^cronjob_config-([A-Za-z0-9_]+)(?:-(\d{1,6}))?$/D', $datain, $rx_cron_cfg) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 6;
-        } elseif (preg_match('/^cronjob_apply-([A-Za-z0-9_]+)-(minute|hour|day|disabled)-(\d+)$/', $datain, $rx_cron_apply) && $adminrulecheck['rule'] == "administrator") {
+        } elseif (preg_match('/^cronjob_apply-([A-Za-z0-9_]+)-(minute|hour|day|disabled)-(\d+)(?:-(\d{1,6}))?$/D', $datain, $rx_cron_apply) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 7;
-        } elseif (preg_match('/^cronjob_sethour-(lottery|statusday)$/', $datain, $rx_cron_h) && $adminrulecheck['rule'] == "administrator") {
+        } elseif (preg_match('/^cronjob_sethour-(lottery|statusday)(?:-(\d{1,6}))?$/D', $datain, $rx_cron_h) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 8;
-        } elseif (preg_match('/^cronjob_get_hour-(lottery|statusday)$/', (string) ($user['step'] ?? ''), $rx_cron_hs) && $adminrulecheck['rule'] == "administrator") {
+        } elseif (empty($callback_query_id) && preg_match('/^cronjob_get_hour-(lottery|statusday)(?:-(\d{1,6}))?$/D', (string) ($user['step'] ?? ''), $rx_cron_hs) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 9;
         } elseif ($text == "خروجی کاربران" && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 10;
@@ -67,6 +68,12 @@ final class ExportsAndOperationalSettings
             $adminAction = 11;
         } elseif ($text == "خروجی گرفتن پرداخت ها" && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 12;
+        } elseif ((string) $datain === "upanel_settings" && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 14;
+        } elseif (preg_match('/^upanel_v-(\d{1,10})$/', (string) $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 15;
+        } elseif (preg_match('/^cronjobs_page-(\d{1,6})$/', (string) $datain, $dataget) && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 16;
         } elseif (preg_match('/rejectremoceserviceadmin-(\w+)/', $datain, $dataget)) {
             $adminAction = 13;
         }
@@ -89,6 +96,7 @@ final class ExportsAndOperationalSettings
             id_invoice: $id_invoice,
             invoice: $invoice,
             keyboardexportdata: $keyboardexportdata ?? null,
+            message_id: $message_id ?? null,
             result: $result,
             row: $row,
             rx_cron_apply: $rx_cron_apply ?? null,

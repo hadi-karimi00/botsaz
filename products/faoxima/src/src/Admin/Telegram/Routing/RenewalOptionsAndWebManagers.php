@@ -49,6 +49,16 @@ final class RenewalOptionsAndWebManagers
             $adminAction = 5;
         } elseif (preg_match('/^webpanel_mgr_view_(\w+)$/', $datain, $webpanelMgrViewMatch) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 6;
+        } elseif ($datain === "webpanel_mgr_quick" && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 12;
+        } elseif ($datain === "webpanel_mgr_quick_browser" && $adminrulecheck['rule'] == "administrator") {
+            $adminAction = 13;
+        } elseif ($datain === 'custom_panel_api' && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+            $adminAction = 14;
+        } elseif ($datain === 'custom_payment_gateway' && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+            $adminAction = 15;
+        } elseif ($datain === 'payment_connector' && ($adminrulecheck['rule'] ?? '') === 'administrator') {
+            $adminAction = 16;
         } elseif (preg_match('/^webpanel_mgr_creds_(\w+)$/', $datain, $webpanelMgrCredsMatch) && $adminrulecheck['rule'] == "administrator") {
             $adminAction = 7;
         } elseif (preg_match('/^webpanel_mgr_uname_(\w+)$/', $datain, $webpanelMgrUnameMatch) && $adminrulecheck['rule'] == "administrator") {

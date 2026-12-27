@@ -13,14 +13,14 @@ async def main() -> None:
     uid = 424242001
     async with SessionFactory() as s, s.begin():
         if (await s.execute(select(User).where(User.id == uid))).scalar_one_or_none() is None:
-            s.add(User(id=uid, username="wallettest", balance_usd=Decimal("0")))
+            s.add(User(id=uid, username="wallettest", balance_toman=Decimal("0")))
             await s.flush()
         # clean slate for reruns
         old = (await s.execute(select(Transaction).where(Transaction.user_id == uid))).scalars().all()
         for tx in old:
             await s.delete(tx)
         u = (await s.execute(select(User).where(User.id == uid))).scalar_one()
-        u.balance_usd = Decimal("0")
+        u.balance_toman = Decimal("0")
 
     # credit twice with same idempotency key -> once
     async with SessionFactory() as s, s.begin():
@@ -65,7 +65,7 @@ async def main() -> None:
     async with SessionFactory() as s:
         bal = await wallet.get_balance(s, uid)
         total = (await s.execute(
-            select(func.coalesce(func.sum(Transaction.amount_usd), 0)).where(Transaction.user_id == uid)
+            select(func.coalesce(func.sum(Transaction.amount_toman), 0)).where(Transaction.user_id == uid)
         )).scalar()
     assert results.count("ok") == 7, results
     assert bal == Decimal("0"), bal

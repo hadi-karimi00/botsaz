@@ -53,6 +53,7 @@ final class Settings
                 lifetime_sec INT UNSIGNED NOT NULL,
                 receipt_delay_sec INT UNSIGNED NOT NULL,
                 created_at INT UNSIGNED NOT NULL,
+                created_at_ms BIGINT UNSIGNED NULL,
                 receipt_after INT UNSIGNED NOT NULL,
                 expires_at INT UNSIGNED NOT NULL,
                 state VARCHAR(20) NOT NULL DEFAULT 'open',
@@ -81,6 +82,7 @@ final class Settings
             'card_sms_deposit' => "CREATE TABLE IF NOT EXISTS card_sms_deposit (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 event_id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+                scope VARCHAR(32) NOT NULL DEFAULT 'global',
                 fingerprint CHAR(64) NULL,
                 is_test TINYINT(1) NOT NULL DEFAULT 0,
                 is_deposit TINYINT(1) NOT NULL DEFAULT 0,
@@ -107,6 +109,7 @@ final class Settings
                 UNIQUE KEY uniq_csd_fp (fingerprint),
                 KEY idx_csd_state (state, stored_at),
                 KEY idx_csd_amount (amount_rial, state),
+                KEY idx_csd_scope (scope, state),
                 KEY idx_csd_order (id_order)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             'card_sms_audit' => "CREATE TABLE IF NOT EXISTS card_sms_audit (
@@ -157,7 +160,7 @@ final class Settings
         }
     }
 
-    public static function hasSchema($runtimePdo): bool
+    public static function hasSchema($runtimePdo, bool $strict = false): bool
     {
         static $known = null;
         if ($known === true) {
@@ -170,6 +173,9 @@ final class Settings
         try {
             $known = $pdo->query("SHOW TABLES LIKE 'card_sms_payment'")->fetchColumn() !== false;
         } catch (Throwable $e) {
+            if ($strict) {
+                throw $e;
+            }
             $known = false;
         }
         return $known;
@@ -240,7 +246,44 @@ final class Settings
         if ($minutes < RX_SBV_LIFETIME_MIN_MINUTES || $minutes > RX_SBV_LIFETIME_MAX_MINUTES) {
             return false;
         }
+        if (!self::receiptDelayFitsLifetime(self::receiptDelayMinutes($runtimePdo), $minutes)) {
+            return false;
+        }
         return self::settingSet($runtimePdo, 'sbv_lifetime_min', (string) $minutes);
+    }
+
+    public static function receiptEnabled($runtimePdo): bool
+    {
+        return self::settingGet($runtimePdo, 'sbv_receipt_status', 'on') !== 'off';
+    }
+
+    public static function setReceiptEnabled($runtimePdo, bool $enabled): bool
+    {
+        return self::settingSet($runtimePdo, 'sbv_receipt_status', $enabled ? 'on' : 'off');
+    }
+
+    public static function receiptDelayMinutes($runtimePdo): int
+    {
+        $default = intdiv(RX_SBV_RECEIPT_DELAY, 60);
+        $raw = self::settingGet($runtimePdo, 'sbv_receipt_delay_min', (string) $default);
+        $min = ctype_digit((string) $raw) ? (int) $raw : $default;
+        return max(RX_SBV_RECEIPT_DELAY_MIN_MINUTES, min(RX_SBV_RECEIPT_DELAY_MAX_MINUTES, $min));
+    }
+
+    public static function receiptDelayFitsLifetime(int $delayMinutes, int $lifetimeMinutes): bool
+    {
+        return $delayMinutes < $lifetimeMinutes;
+    }
+
+    public static function setReceiptDelayMinutes($runtimePdo, int $minutes): bool
+    {
+        if ($minutes < RX_SBV_RECEIPT_DELAY_MIN_MINUTES || $minutes > RX_SBV_RECEIPT_DELAY_MAX_MINUTES) {
+            return false;
+        }
+        if (!self::receiptDelayFitsLifetime($minutes, self::lifetimeMinutes($runtimePdo))) {
+            return false;
+        }
+        return self::settingSet($runtimePdo, 'sbv_receipt_delay_min', (string) $minutes);
     }
 
     public static function suggestionRangeToman($runtimePdo): int
@@ -258,6 +301,43 @@ final class Settings
         return self::settingSet($runtimePdo, 'sbv_suggestion_range_toman', (string) $toman);
     }
 
+    public static function matchMode($runtimePdo): string
+    {
+        return self::settingGet($runtimePdo, 'sbv_match_mode', 'review') === 'auto' ? 'auto' : 'review';
+    }
+
+    public static function setMatchMode($runtimePdo, string $mode): bool
+    {
+        if ($mode !== 'review' && $mode !== 'auto') {
+            return false;
+        }
+        return self::settingSet($runtimePdo, 'sbv_match_mode', $mode);
+    }
+
+    public static function autoApprovalEnabled($runtimePdo): bool
+    {
+        return self::matchMode($runtimePdo) === 'auto';
+    }
+
+    public static function hasCreatedAtMs($runtimePdo): bool
+    {
+        static $known = null;
+        if ($known === true) {
+            return true;
+        }
+        $pdo = self::pdo($runtimePdo);
+        if ($pdo === null) {
+            return false;
+        }
+        try {
+            $check = $pdo->query("SHOW COLUMNS FROM card_sms_payment LIKE 'created_at_ms'");
+            $known = $check !== false && $check->rowCount() === 1;
+        } catch (Throwable $e) {
+            $known = false;
+        }
+        return $known;
+    }
+
     public static function generateKey(): string
     {
         return 'fxv_' . bin2hex(random_bytes(32));
@@ -267,6 +347,9 @@ final class Settings
     {
         if (!self::ensureSchema($runtimePdo)) {
             return ['ok' => false, 'reason' => 'schema_unavailable'];
+        }
+        if (!AccountSeparation::configurationAllowed($runtimePdo, ['forapp_on' => true])) {
+            return ['ok' => false, 'reason' => AccountSeparation::REASON];
         }
         $generated = false;
         if (self::apiKey($runtimePdo) === '') {
@@ -284,7 +367,54 @@ final class Settings
 
     public static function disable($runtimePdo): bool
     {
-        return self::settingSet($runtimePdo, 'sbv_status', 'off');
+        return self::disableGateway($runtimePdo, GatewayScope::FORAPP, 'sbv_status', 'off');
+    }
+
+    public static function disableGateway($runtimePdo, string $gateway, string $key, string $value): bool
+    {
+        $pdo = self::pdo($runtimePdo);
+        if ($pdo === null || !TransferGuard::lock($pdo)) {
+            return false;
+        }
+        try {
+            return DepositMatching::tx($pdo, static function (PDO $pdo) use ($gateway, $key, $value): bool {
+                if (!self::settingSet($pdo, $key, $value)) {
+                    throw new \RuntimeException('status_write_failed');
+                }
+                if (!self::hasSchema($pdo, true)) {
+                    return true;
+                }
+                $scope = GatewayScope::paymentSql($gateway, 'p');
+                $now = time();
+                $hold = $pdo->prepare(
+                    "UPDATE card_sms_payment p LEFT JOIN Payment_report pr ON pr.id_order = p.id_order
+                       SET p.state = 'review', p.resolution_note = ?, p.updated_at = ?
+                     WHERE $scope AND p.state IN ('open', 'matched', 'review')
+                       AND (p.resolution_note IS NULL OR p.resolution_note <> ?)
+                       AND (pr.id IS NULL OR (pr.payment_Status IN ('Unpaid', 'pending', 'waiting', 'manual_review')
+                            AND COALESCE(pr.direct_payment_done, 0) = 0))"
+                );
+                $note = ReceiptOrders::GATEWAY_DISABLED;
+                if (!$hold->execute([$note, $now, $note])) {
+                    throw new \RuntimeException('invoice_hold_failed');
+                }
+                $release = $pdo->prepare(
+                    "UPDATE card_sms_amount a JOIN card_sms_payment p
+                         ON p.id_order = a.id_order AND p.scope = a.scope AND p.payable_rial = a.payable_rial
+                       SET a.reusable_after = GREATEST(?, p.expires_at) + ?
+                     WHERE $scope AND p.state = 'review' AND p.resolution_note = ? AND a.reusable_after IS NULL"
+                );
+                if (!$release->execute([$now, RX_SBV_REUSE_COOLDOWN, $note])) {
+                    throw new \RuntimeException('amount_release_failed');
+                }
+                return true;
+            });
+        } catch (Throwable $e) {
+            self::log('GATEWAY_DISABLE_FAILED', $e->getMessage(), ['gateway' => $gateway]);
+            return false;
+        } finally {
+            TransferGuard::unlock($pdo);
+        }
     }
 
     public static function regenerateKey($runtimePdo): bool

@@ -108,7 +108,7 @@ INSTANCE_MODE=${INSTANCE_MODE}
 MANUAL_CARD_NUMBER=
 FIELD_ENCRYPTION_KEY=${FIELD_ENCRYPTION_KEY}
 PROVISIONER_API_KEY=${PROVISIONER_API_KEY}
-PRODUCT_IMAGE=botsaz/faoxima:1.3.6-57d3a74
+FAOXIMA_IMAGE=botsaz/faoxima:1.4.1-0112fa6
 PRODUCT_URL_PATH=faoxima
 EOF
   mv "$env_file" .env
@@ -170,7 +170,9 @@ chmod 644 docker/mariadb/conf.d/platform.cnf
 chmod 755 docker/mariadb/init/10-provisioner-user.sh
 docker compose config -q
 info "Building application and Faoxima…"
-docker compose --profile images build faoxima-image sales-bot
+docker compose --profile images build faoxima-image
+docker compose --profile images build mirza-image
+docker compose build sales-bot
 docker compose up -d --no-build traefik api
 info "Waiting up to 3 minutes for Let's Encrypt and https://$domain …"
 deadline=$((SECONDS+180))

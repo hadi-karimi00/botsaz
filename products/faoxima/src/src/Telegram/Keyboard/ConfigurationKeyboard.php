@@ -20,8 +20,23 @@ final class ConfigurationKeyboard
             'jovadwg' => 'WireGuard',
             'jovadovpn' => 'OpenVPN',
             'jovaddns' => 'DNS',
+            'fxcwg' => 'WireGuard',
+            'fxcawg' => 'AmneziaWG',
+            'fxcovpn' => 'OpenVPN',
+            'fxcfile' => 'File',
             'amneziawg' => 'AmneziaWG',
             'awg' => 'AmneziaWG',
+            'ssh' => 'SSH',
+            'pptp' => 'PPTP',
+            'l2tp' => 'L2TP',
+            'l2tp+ipsec' => 'L2TP/IPsec',
+            'sstp' => 'SSTP',
+            'ikev2' => 'IKEv2',
+            'anyconnect' => 'AnyConnect',
+            'tuic' => 'TUIC',
+            'hysteria' => 'Hysteria',
+            'mtproto' => 'MTProto',
+            'softether' => 'SoftEther',
         ];
 
         if(strpos($config, "\n") !== false && !preg_match('/^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\//', $config)){
@@ -58,6 +73,12 @@ final class ConfigurationKeyboard
         $split_config = explode("://",$config,2);
         if(count($split_config) === 2){
             $scheme = strtolower($split_config[0]);
+            if ($scheme === 'zagros') {
+                $zgParts = explode(':', explode('#', $split_config[1], 2)[0]);
+                $zgProto = strtolower((string) ($zgParts[1] ?? ''));
+                $zgLabels = ['ovpn' => 'OpenVPN', 'wireguard' => 'WireGuard', 'ssh' => 'SSH', 'pptp' => 'PPTP', 'softether' => 'SoftEther', 'sstp' => 'SSTP', 'l2tp' => 'L2TP', 'l2tp_raw' => 'L2TP', 'mtproto' => 'MTProto', 'shadowsocks' => 'Shadowsocks', 'vless' => 'VLESS', 'vmess' => 'VMess', 'trojan' => 'Trojan', 'hysteria2' => 'Hysteria2', 'hysteria' => 'Hysteria', 'tuic' => 'TUIC'];
+                return $zgLabels[$zgProto] ?? ($zgProto !== '' ? ucfirst($zgProto) : null);
+            }
             if(in_array($scheme, ['wireguard', 'wg', 'vpn', 'awg', 'amneziawg'], true) && method_exists(\Faoxima\Services\Panels\Drivers\XuiSingle::class, 'xui_wg_conf_from_link')){
                 $wgInfo = \Faoxima\Services\Panels\Drivers\XuiSingle::xui_wg_conf_from_link($config);
                 if(is_array($wgInfo)){
@@ -202,14 +223,23 @@ final class ConfigurationKeyboard
         $page = max(0, min($page, $totalPages - 1));
         $pageRows = array_slice($rows, $page * $rxConfigPageSize, $rxConfigPageSize);
 
+        $rxColumns = \Faoxima\Telegram\Keyboard\ButtonLayouts::columnOrder();
+        $rxColumnIndex = ['download' => 0, 'protocol' => 1, 'name' => 2];
+        $rxOrderColumns = static function (array $cells) use ($rxColumns, $rxColumnIndex): array {
+            $ordered = [];
+            foreach ($rxColumns as $column) {
+                $ordered[] = $cells[$rxColumnIndex[$column]];
+            }
+            return $ordered;
+        };
         $keyboard_config = ['inline_keyboard' => []];
-        $keyboard_config['inline_keyboard'][] = [
+        $keyboard_config['inline_keyboard'][] = $rxOrderColumns([
             ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('config_btn_header_action'), 'callback_data' => "none", '_rxsk' => 'cfg_header_action', '_rxcolor' => 'config_header:cfg_header_action'],
             ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('config_btn_header_protocol'), 'callback_data' => "none", '_rxsk' => 'cfg_header_protocol', '_rxcolor' => 'config_header:cfg_header_protocol'],
             ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('config_btn_header_name'), 'callback_data' => "none", '_rxsk' => 'cfg_header_name', '_rxcolor' => 'config_header:cfg_header_name'],
-            ];
+            ]);
         foreach ($pageRows as $row) {
-            $keyboard_config['inline_keyboard'][] = $row;
+            $keyboard_config['inline_keyboard'][] = $rxOrderColumns($row);
         }
 
         if ($totalPages > 1) {
@@ -224,9 +254,12 @@ final class ConfigurationKeyboard
             $keyboard_config['inline_keyboard'][] = $navRow;
         }
 
-        $keyboard_config['inline_keyboard'][] = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('config_btn_download_all'), 'callback_data' => "configget_$id_invoice"."_1520", '_rxsk' => 'cfg_download_all']];
+        $rxFooter = ['download_all' => ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('config_btn_download_all'), 'callback_data' => "configget_$id_invoice"."_1520", '_rxsk' => 'cfg_download_all']];
         if($back_active){
-        $keyboard_config['inline_keyboard'][] = [['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_$id_invoice", '_rxsk' => 'cfg_back_service']];
+        $rxFooter['back'] = ['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_$id_invoice", '_rxsk' => 'cfg_back_service'];
+        }
+        foreach (\Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('config_footer', $rxFooter, [['download_all'], ['back']]) as $rxFooterRow) {
+            $keyboard_config['inline_keyboard'][] = $rxFooterRow;
         }
         $rowCount = $totalRows;
         $encoded = json_encode($keyboard_config);

@@ -542,9 +542,7 @@ final class PasarGuard
         if (defined('CURLOPT_REDIR_PROTOCOLS') && defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
             @curl_setopt($ch, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
         }
-        if (function_exists('faoxima_apply_curl_proxy')) {
-            faoxima_apply_curl_proxy($ch, 'panel');
-        }
+        \Faoxima\Services\Panels\Proxy\PanelProxyRoute::apply($ch, (string) $url);
         $startedAt = microtime(true);
         $body = curl_exec($ch);
         $durationMs = (int) round((microtime(true) - $startedAt) * 1000);
@@ -555,7 +553,7 @@ final class PasarGuard
         $redirectCount = (int) curl_getinfo($ch, CURLINFO_REDIRECT_COUNT);
         $effectiveUrl = (string) curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
         $pendingRedirect = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-        curl_close($ch);
+        unset($ch);
         $redirectUrl = $pendingRedirect !== '' ? $pendingRedirect : ($redirectCount > 0 ? $effectiveUrl : '');
         if ($errno === CURLE_OPERATION_TIMEDOUT && $attempt < 2) {
             continue;
@@ -777,15 +775,6 @@ final class PasarGuard
     $data = json_decode((string) $response['body'], true);
     $users = is_array($data['users'] ?? null) ? $data['users'] : [];
     return ["status" => true, "users" => $users];
-}
-
-    public static function pasarguardGetNodes($location)
-{
-    $panel = self::findPasarGuardPanelByName($location);
-    if ($panel === null) {
-        return ["error" => "Panel configuration not found for the requested location."];
-    }
-    return self::pasarguardRequest($panel, 'GET', '/api/nodes');
 }
 
     public static function pasarguardGetSystemStats($location)

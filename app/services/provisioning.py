@@ -20,7 +20,7 @@ def payload(inst, plan):
     return {
         "job_id": inst.meta["job_id"],
         "slug": inst.domain,
-        "image": settings.product_image,
+        "image": inst.meta.get("image", settings.product_image),
         "delivery_mode": settings.instance_mode,
         "domain": settings.panel_domain if settings.instance_mode != "polling" else None,
         "bot_token": decrypt(inst.bot_token_encrypted),

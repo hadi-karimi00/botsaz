@@ -4,6 +4,23 @@ namespace Faoxima\Telegram\Keyboard;
 
 final class MainMenu
 {
+    public static function configured(array $settings, array $texts, array $language, array $user, bool $isAdmin, string $domain)
+    {
+        return self::build(
+            $settings,
+            $texts,
+            $language,
+            $user,
+            $isAdmin,
+            $domain,
+            method_exists(\Faoxima\Telegram\Presentation\Sections::class, 'rx_richSectionActive') ? [\Faoxima\Telegram\Presentation\Sections::class, 'rx_richSectionActive'] : null,
+            method_exists(\Faoxima\Admin\Keyboard\ProviderMenuRenderingHelpers::class, 'rx_finalizeInlineAdminKb') ? [\Faoxima\Admin\Keyboard\ProviderMenuRenderingHelpers::class, 'rx_finalizeInlineAdminKb'] : null,
+            function_exists('rx_sanitizeKeyboardButtons') ? 'rx_sanitizeKeyboardButtons' : null,
+            method_exists(\Faoxima\Telegram\Presentation\Sections::class, 'rx_ui_mark_keyboard') ? [\Faoxima\Telegram\Presentation\Sections::class, 'rx_ui_mark_keyboard'] : null,
+            function_exists('rx_log_event') ? 'rx_log_event' : null,
+        );
+    }
+
     public static function build(
         $setting,
         array $datatextbot,
@@ -17,24 +34,26 @@ final class MainMenu
         ?callable $mark,
         ?callable $log,
     ) {
-        $replacements = [
-            'text_usertest' => $datatextbot['text_usertest'],
-            'text_Purchased_services' => $datatextbot['text_Purchased_services'],
-            'text_support' => $datatextbot['text_support'],
-            'text_help' => $datatextbot['text_help'],
-            'accountwallet' => $datatextbot['accountwallet'],
-            'text_sell' => $datatextbot['text_sell'],
-            'text_Tariff_list' => $datatextbot['text_Tariff_list'],
-            'text_affiliates' => $datatextbot['text_affiliates'],
-            'text_wheel_luck' => $datatextbot['text_wheel_luck'],
-            'text_extend' => $datatextbot['text_extend']
+        $replacementKeys = [
+            'text_usertest', 'text_Purchased_services', 'text_support', 'text_help', 'accountwallet',
+            'text_sell', 'text_Tariff_list', 'text_affiliates', 'text_wheel_luck', 'text_extend',
         ];
+        $replacements = [];
+        foreach (array_merge($replacementKeys, ['text_miniapp_button', 'textpanelagent', 'textrequestagent']) as $key) {
+            $datatextbot[$key] ??= \Faoxima\Telegram\Support\Texts::faoxima_textbot_get($key, '');
+        }
+        foreach ($replacementKeys as $key) {
+            $replacements[$key] = $datatextbot[$key];
+        }
         $temp_addtional_key = [];
         $keyboardLayout = json_decode($setting['keyboardmain'], true);
         $keyboardRows = [];
         if (is_array($keyboardLayout) && isset($keyboardLayout['keyboard']) && is_array($keyboardLayout['keyboard'])) {
             $keyboardRows = $keyboardLayout['keyboard'];
         }
+        [$keyboardRows, $customLinks] = \Faoxima\Telegram\Keyboard\CustomLinkButtons::detach($keyboardRows);
+        $rxMainInline = $setting['inlinebtnmain'] == "oninline" || ($richSection !== null && $richSection('main_menu'));
+        $keyboardRows = \Faoxima\Telegram\Keyboard\CustomMenuSettings::prepareEntry($keyboardRows, $setting, $users, $datatextbot, $rxMainInline);
 
         $rxMiniAppApply = function (array $rows, bool $inline) use ($datatextbot, $rxMiniAppDomain, $log) {
             $rxMiniAppUrl = '';
@@ -78,7 +97,7 @@ final class MainMenu
             return $rxMiniAppRows;
         };
 
-        if (($setting['inlinebtnmain'] == "oninline" || ($richSection !== null && $richSection('main_menu'))) && !empty($keyboardRows)) {
+        if ($rxMainInline && !empty($keyboardRows)) {
             $trace_keyboard = $keyboardRows;
             foreach ($trace_keyboard as $key => $callback_set) {
                 foreach ($callback_set as $keyboard_key => $keyboard) {
@@ -141,6 +160,7 @@ final class MainMenu
             $keyboardcustom = $trace_keyboard;
             $keyboardcustom = json_decode(strtr(strval(json_encode($keyboardcustom)), $replacements), true);
             if (is_array($keyboardcustom)) $keyboardcustom = $rxMiniAppApply($keyboardcustom, true);
+            if (is_array($keyboardcustom)) $keyboardcustom = \Faoxima\Telegram\Keyboard\CustomLinkButtons::attach($keyboardcustom, $customLinks, true);
             if (!empty($temp_addtional_key)) $keyboardcustom[] = $temp_addtional_key;
             $keyboard['inline_keyboard'] = $keyboardcustom;
             $keyboard = $finalize !== null
@@ -171,6 +191,7 @@ final class MainMenu
             $keyboardcustom = $keyboardRows;
             $keyboardcustom = json_decode(strtr(strval(json_encode($keyboardcustom)), $replacements), true);
             if (is_array($keyboardcustom)) $keyboardcustom = $rxMiniAppApply($keyboardcustom, false);
+            if (is_array($keyboardcustom)) $keyboardcustom = \Faoxima\Telegram\Keyboard\CustomLinkButtons::attach($keyboardcustom, $customLinks, false);
             if (!empty($temp_addtional_key)) $keyboardcustom[] = $temp_addtional_key;
             $keyboard['keyboard'] = $keyboardcustom;
             $keyboard = $finalize !== null

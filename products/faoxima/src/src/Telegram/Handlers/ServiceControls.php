@@ -39,6 +39,7 @@ final class ServiceControls
             }
             $rwBack = json_encode(['inline_keyboard' => [[['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_{$rwInv['id_invoice']}"]]]]);
             sendmessage($from_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_usage_30d_report', [], ['usage' => (string) $rwBw['text']]), $rwBack, 'HTML');
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             return;
         case 'remna_squad':
             $rwId = $rwm[1];
@@ -56,6 +57,7 @@ final class ServiceControls
             $rwSet = method_exists(\Faoxima\Services\Panels\Drivers\Remnawave::class, 'remnawave_set_squads') ? \Faoxima\Services\Panels\Drivers\Remnawave::remnawave_set_squads($rwInv['Service_location'], $rwInv['username'], [$rwSquad]) : ['status' => 'Unsuccessful'];
             $rwBack = json_encode(['inline_keyboard' => [[['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_{$rwInv['id_invoice']}"]]]]);
             sendmessage($from_id, ($rwSet['status'] ?? '') === 'successful' ? \Faoxima\Telegram\Support\MessageTemplates::get('service_server_change_success') : \Faoxima\Telegram\Support\MessageTemplates::get('service_server_change_failed'), $rwBack, 'HTML');
+            \Faoxima\Telegram\Feedback\Reactions::delivered(($rwSet['status'] ?? '') === 'successful');
             return;
         case 'remna_picker':
             $rwId = $rwm[1];
@@ -127,26 +129,18 @@ final class ServiceControls
             }
             if ($DataUserOut['status'] == "active") {
                 $confirmdisableaccount = json_encode([
-                    'inline_keyboard' => [
-                        [
-                            ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_confirm_disable'), 'callback_data' => "confirmaccountdisable_" . $id_invoice],
-                        ],
-                        [
-                            ['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_" . $nameloc['id_invoice']],
-                        ]
-                    ]
+                    'inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('service_status_confirm', [
+                        'confirm' => ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_confirm_disable'), 'callback_data' => "confirmaccountdisable_" . $id_invoice],
+                        'back' => ['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_" . $nameloc['id_invoice']],
+                    ], [['confirm'], ['back']])
                 ]);
                 Editmessagetext($from_id, $message_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_disable_confirm'), $confirmdisableaccount);
             } else {
                 $confirmdisableaccount = json_encode([
-                    'inline_keyboard' => [
-                        [
-                            ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_confirm_enable'), 'callback_data' => "confirmaccountdisable_" . $id_invoice],
-                        ],
-                        [
-                            ['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_" . $nameloc['id_invoice']],
-                        ]
-                    ]
+                    'inline_keyboard' => \Faoxima\Telegram\Keyboard\ButtonLayouts::arrange('service_status_confirm', [
+                        'confirm' => ['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_confirm_enable'), 'callback_data' => "confirmaccountdisable_" . $id_invoice],
+                        'back' => ['text' => $textbotlang['users']['stateus']['backinfo'], 'callback_data' => "product_" . $nameloc['id_invoice']],
+                    ], [['confirm'], ['back']])
                 ]);
                 Editmessagetext($from_id, $message_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_enable_confirm'), $confirmdisableaccount);
             }
@@ -193,6 +187,7 @@ final class ServiceControls
                 \Faoxima\Core\Database\Db::update("invoice", "Status", "disabled", "id_invoice", $nameloc['id_invoice']);
                 Editmessagetext($from_id, $message_id, $textbotlang['users']['stateus']['disabledconfig'], $bakinfos);
             }
+            \Faoxima\Telegram\Feedback\Reactions::accepted();
             break;
         }
 

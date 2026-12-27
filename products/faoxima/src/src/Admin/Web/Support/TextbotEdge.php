@@ -25,6 +25,7 @@ final class TextbotEdge
             'text_wheel_luck',
             'text_extend',
             'text_Purchased_services',
+            'text_custom_menu',
             'jsontext.users.backbtn',
             'jsontext.users.agenttext.customnameusername',
             'jsontext.Admin.backadmin',
@@ -137,6 +138,7 @@ final class TextbotEdge
             'blupal',
             'variza',
             'abangateway',
+            'residesh',
             'atlaspay',
             'rialit',
             'tetraminator',
@@ -165,6 +167,14 @@ final class TextbotEdge
                 'tables'  => false,
                 'kind'    => 'tonpay',
                 'reason'  => 'این متن مربوط به پرداخت است و محدودیت طول و ساختار مخصوص خود را دارد.',
+            ];
+        }
+        if (in_array($k, ['jsontext.users.support.btnsupport', 'dyn_errors_button_disabled', 'dyn_wheel_button_disabled_you'], true)) {
+            return [
+                'allowed' => true,
+                'tables'  => true,
+                'kind'    => 'body',
+                'reason'  => '',
             ];
         }
         static $buttonKeys = null;

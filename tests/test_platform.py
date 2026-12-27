@@ -359,7 +359,7 @@ def test_telegram_menu_and_webhook(monkeypatch):
     instance = DockerDriver("", "", "", "", 3306, "")
     instance._setup_webhook("bot.example.com", slug, "fake")
     assert menu["web_app"]["url"] == prefix + "/app/"
-    assert calls.count("getChatMenuButton") == 2 and "getWebhookInfo" in calls
+    assert calls == ["setWebhook", "getWebhookInfo", "setChatMenuButton", "getChatMenuButton"]
 
 
 def test_wrong_tenant_rejected(monkeypatch):
@@ -426,3 +426,56 @@ def test_new_tenant_path_and_router():
     assert args["labels"][router + ".tls.certresolver"] == "le"
     driver.verify_webapp.assert_called_once_with(host, slug)
     driver._setup_webhook.assert_called_once_with(host, slug, "fake")
+
+
+@pytest.mark.parametrize("failure", ["menu", "dns", "stale", "timeout", "rate_limit", "conflict", "default_menu", "delayed_menu"])
+def test_telegram_setup_failures(monkeypatch, failure):
+    from app.provisioner import driver
+
+    client = Mock()
+    monkeypatch.setattr(driver.httpx, "Client", lambda **kw: MockContext(client))
+    monkeypatch.setattr(driver.time, "sleep", Mock())
+    calls = []
+    menu = {}
+    prefix = "https://bot.example.com/u-12345678"
+
+    def respond(url, json):
+        method = url.split("/")[-1]
+        calls.append(method)
+        result = True
+        if method == "setWebhook":
+            assert json["drop_pending_updates"] is False
+            if failure == "dns":
+                return httpx.Response(400, json={"ok": False, "description": "Failed to resolve host private-token"})
+            if calls.count(method) == 1:
+                if failure == "timeout":
+                    raise httpx.ReadTimeout("private-token")
+                if failure == "rate_limit":
+                    return httpx.Response(429, json={"parameters": {"retry_after": 2}})
+        if method == "getWebhookInfo":
+            stale = failure == "stale" and calls.count(method) == 1
+            result = {"url": "https://other.invalid" if stale or failure == "conflict" else prefix + "/index.php"}
+        if method == "setChatMenuButton":
+            if failure == "menu":
+                return httpx.Response(400, json={"description": "private-token"})
+            menu.update(json["menu_button"])
+        if method == "getChatMenuButton":
+            result = menu
+            if failure == "default_menu" or (failure == "delayed_menu" and calls.count(method) == 1):
+                result = {"type": "default"}
+        return httpx.Response(200, json={"ok": True, "result": result})
+
+    client.post.side_effect = respond
+    args = ("bot.example.com", "u-12345678", "private-token")
+    if failure in ("dns", "conflict"):
+        with pytest.raises(ProvisionError) as exc:
+            DockerDriver._setup_webhook(*args)
+        assert str(exc.value) == ("Telegram setWebhook dns" if failure == "dns" else "Telegram getWebhookInfo mismatch")
+        assert "setChatMenuButton" not in calls
+    else:
+        warning = DockerDriver._setup_webhook(*args)
+        assert warning == {"menu": "Telegram setChatMenuButton http_400",
+                           "default_menu": "Telegram getChatMenuButton mismatch"}.get(failure)
+        if failure in ("default_menu", "delayed_menu"):
+            assert calls.count("getChatMenuButton") == (3 if failure == "default_menu" else 2)
+    assert "deleteWebhook" not in calls

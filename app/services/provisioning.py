@@ -40,6 +40,29 @@ async def settle(session, iid, job):
         return await finalize_failure(session, iid, job.get("error") or "installation failed")
 
 
+def telegram_tip(error):
+    # Never relay arbitrary service messages, URLs, credentials or response bodies.
+    parts = str(error).split()
+    if len(parts) != 3 or parts[0] != "Telegram" or parts[1] not in {
+        "setWebhook", "getWebhookInfo", "setChatMenuButton", "getChatMenuButton"
+    }:
+        return "ارتباط سرویس نصب با تلگرام را بررسی کن."
+    method, reason = parts[1:]
+    tips = {
+        "dns": "تلگرام نتوانست آدرس دامنه را به IP عمومی معتبر تبدیل کند. رکوردهای A و AAAA را بررسی کن.",
+        "bad_webhook": "تلگرام آدرس وب‌هوک را نپذیرفت. دامنه و پورت HTTPS را بررسی کن.",
+        "http_400": "تلگرام درخواست را نپذیرفت (۴۰۰). آدرس و تنظیمات ربات را بررسی کن.",
+        "http_401": "توکن ربات محصول توسط تلگرام رد شد (۴۰۱).",
+        "http_403": "تلگرام دسترسی ربات محصول را رد کرد (۴۰۳).",
+        "http_429": "محدودیت موقت تلگرام (۴۲۹). کمی بعد دوباره تلاش کن.",
+        "network": "اتصال سرویس نصب به api.telegram.org برقرار نشد. DNS و دسترسی خروجی سرور را بررسی کن.",
+        "timeout": "پاسخ تلگرام در مهلت مقرر دریافت نشد.",
+        "mismatch": "آدرس ثبت‌شده با آدرس سفارش متفاوت است. اجرای هم‌زمان همین ربات را بررسی کن.",
+        "invalid_response": "پاسخ سرویس تلگرام قابل خواندن نبود.",
+    }
+    return f"مرحله: {method}\n" + tips.get(reason, "پاسخ موفق از تلگرام دریافت نشد.")
+
+
 async def report_result(inst, job, *, chat=False):
     if inst.status == "failed":
         tip = {
@@ -47,12 +70,19 @@ async def report_result(inst, job, *, chat=False):
             "starting_container": "ایمیج، شبکه و منابع Docker را بررسی کن.",
             "waiting_health": "لاگ نصب فاکسیما، مهاجرت دیتابیس و وضعیت Nginx را بررسی کن.",
             "checking_webapp": "گواهی HTTPS و مسیردهی وب‌اپ این ربات را بررسی کن.",
-            "setting_webhook": "اتصال به تلگرام و ثبت وب‌هوک و دکمه منو را بررسی کن.",
+            "setting_webhook": telegram_tip(job.get("error")),
         }.get(job.get("failed_stage"), "گزارش سرویس نصب را بررسی کن.")
         await readiness.notify(f"⚠️ نصب ناموفق • سفارش #{inst.id}\nربات: @{inst.bot_username}\n"
                                f"خریدار: {inst.user_id}\nمسیر: /{inst.domain}\n{tip}")
-    elif inst.status == "running" and not chat and (guide := readiness.instance_guide(inst)):
-        await readiness.notify(f"✅ ربات آماده است\n{guide}", recipient=inst.user_id)
+    elif inst.status == "running":
+        if warning := job.get("menu_warning"):
+            await readiness.notify(f"⚠️ ربات @{inst.bot_username} فعال شد • سفارش #{inst.id}\n"
+                                   f"دکمه منو تأیید نشد.\n{telegram_tip(warning)}")
+            await readiness.notify("ربات فعال است. برای تنظیم دکمهٔ منو در @BotFather دستور /setmenubutton "
+                                   f"را بفرست، @{inst.bot_username} را انتخاب کن و این آدرس را وارد کن.\n"
+                                   f"{inst.meta['miniapp_url']}", recipient=inst.user_id)
+        if not chat and (guide := readiness.instance_guide(inst)):
+            await readiness.notify(f"✅ ربات آماده است\n{guide}", recipient=inst.user_id)
 
 
 async def install(sessions, client, iid, request, progress=None):

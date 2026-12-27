@@ -197,14 +197,15 @@ class DockerDriver:
             else:
                 raise ProvisionError("instance did not become healthy within 300s (panel login check)")
 
+            warning = None
             if delivery_mode in ("webhook", "tunnel") and domain:
                 stage_cb("checking_webapp")
                 self.verify_webapp(domain, slug)
                 stage_cb("setting_webhook")
-                self._setup_webhook(domain, slug, bot_token)
+                warning = self._setup_webhook(domain, slug, bot_token)
 
             stage_cb("done")
-            return {"container_id": created_container.id, "container_name": container_name}
+            return {"container_id": created_container.id, "container_name": container_name, "menu_warning": warning}
         except Exception as exc:
             # Full cleanup on any failure (spec S3): container, network, DB.
             try:
@@ -249,41 +250,70 @@ class DockerDriver:
                         raise ProvisionError("public Mini App check failed") from exc
                     time.sleep(3)
 
-    def _setup_webhook(self, domain: str, slug: str, bot_token: str) -> None:
+    @staticmethod
+    def _setup_webhook(domain: str, slug: str, bot_token: str) -> str | None:
         webhook_url = f"https://{domain}/{slug}/index.php"
         app_url = f"https://{domain}/{slug}/app/"
         secret = hashlib.sha256(f"{bot_token}_faoxima_webhook_secret".encode()).hexdigest()
-        with httpx.Client(timeout=12) as client:
+        with httpx.Client(timeout=8) as client:
             def tg(method, **params):
-                try:
-                    resp = client.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=params)
-                    data = resp.json()
-                    if resp.is_success and data.get("ok"):
-                        return data["result"]
-                except (httpx.HTTPError, ValueError, KeyError, AttributeError):
-                    pass
-                raise ProvisionError(f"Telegram {method} failed")
+                # Persist only known, safe diagnostics. HTTP errors may contain the bot token.
+                for attempt in range(3):
+                    delay = 1 + attempt
+                    try:
+                        resp = client.post(f"https://api.telegram.org/bot{bot_token}/{method}", json=params)
+                        data = resp.json()
+                        if resp.is_success and data.get("ok") and data.get("result"):
+                            return data["result"]
+                        code = resp.status_code
+                        desc = str(data.get("description", "")).lower()
+                        reason = f"http_{code}"
+                        if "resolve host" in desc or "ip address" in desc:
+                            reason = "dns"
+                        elif "invalid webhook" in desc or "bad webhook" in desc:
+                            reason = "bad_webhook"
+                        if code == 429:
+                            delay = int(data.get("parameters", {}).get("retry_after", 2))
+                            if not 1 <= delay <= 5:
+                                break
+                        elif code < 500 and reason != "dns":
+                            break
+                    except httpx.TimeoutException:
+                        reason = "timeout"
+                    except httpx.HTTPError:
+                        reason = "network"
+                    except (ValueError, TypeError, AttributeError):
+                        reason = "invalid_response"
+                    if attempt < 2:
+                        time.sleep(delay)
+                raise ProvisionError(f"Telegram {method} {reason}")
 
-            previous = tg("getChatMenuButton")
-            menu = {"type": "web_app", "text": "مینی‌اپ", "web_app": {"url": app_url}}
-            registered = False
+            tg("setWebhook", url=webhook_url, secret_token=secret, drop_pending_updates=False)
+            for attempt in range(3):
+                info = tg("getWebhookInfo")
+                if isinstance(info, dict) and info.get("url") == webhook_url:
+                    break
+                if attempt < 2:
+                    time.sleep(1)
+            else:
+                # Do not delete a different webhook registered by another process.
+                raise ProvisionError("Telegram getWebhookInfo mismatch")
+
+            # Menu setup is optional. Its failure must never destroy a working tenant.
             try:
+                menu = {"type": "web_app", "text": "مینی‌اپ", "web_app": {"url": app_url}}
                 tg("setChatMenuButton", menu_button=menu)
-                actual = tg("getChatMenuButton")
-                if actual.get("type") != "web_app" or actual.get("web_app", {}).get("url") != app_url:
-                    raise ProvisionError("Telegram menu verification failed")
-                tg("setWebhook", url=webhook_url, secret_token=secret, drop_pending_updates=False)
-                registered = True
-                if tg("getWebhookInfo").get("url") != webhook_url:
-                    raise ProvisionError("Telegram webhook verification failed")
-            except ProvisionError:
-                try:
-                    if registered:
-                        tg("deleteWebhook", drop_pending_updates=False)
-                    tg("setChatMenuButton", menu_button=previous)
-                except ProvisionError:
-                    log.warning("Telegram rollback incomplete for %s", domain)
-                raise
+                for attempt in range(3):
+                    actual = tg("getChatMenuButton")
+                    if isinstance(actual, dict) and actual.get("type") == "web_app":
+                        web_app = actual.get("web_app")
+                        if isinstance(web_app, dict) and web_app.get("url") == app_url:
+                            return None
+                    if attempt < 2:
+                        time.sleep(1)
+                return "Telegram getChatMenuButton mismatch"
+            except ProvisionError as exc:
+                return str(exc)
 
     def exists(self, slug: str) -> bool:
         try:

@@ -16,5 +16,5 @@ COPY faoxima/platform/supervisord.conf /etc/supervisor/supervisord.conf
 COPY faoxima/platform/storage.js ./app/js/platform-storage.js
 COPY mirza/platform /opt/mirza
 RUN cp config.php /opt/mirza/template && cp app/index.php /opt/mirza/shell && cp index.php /opt/mirza/webhook && sed -i '/^\[program:poller\]/,/^\[program:nginx\]/{ /^\[program:nginx\]/!d; }' /etc/supervisor/supervisord.conf \
- && mkdir -p /var/log/supervisor && php -l /opt/mirza/configure.php && php -r 'require "vendor/autoload.php";'
+ && mkdir -p /var/log/supervisor && php -l /opt/mirza/configure.php && php -l /opt/mirza/miniapp.php && php -r 'require "vendor/autoload.php";'
 ENTRYPOINT ["sh", "/opt/mirza/start.sh"]

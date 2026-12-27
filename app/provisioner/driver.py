@@ -8,9 +8,14 @@ shared MariaDB via the customerdata network. It never joins `backend`.
 import gzip
 import hashlib
 import logging
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 import pymysql
@@ -24,6 +29,10 @@ IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
 class ProvisionError(Exception):
+    pass
+
+
+class BackupError(ProvisionError):
     pass
 
 
@@ -246,6 +255,9 @@ class DockerDriver:
                         mime = "javascript" if path.endswith(".js") else "text/css"
                         if asset.status_code != 200 or mime not in asset.headers.get("content-type", ""):
                             raise ValueError
+                        if path.startswith("assets/index-") and path.endswith(".js"):
+                            if f'basename:"/{slug}/app"' not in asset.text or f'origin+"/{slug}/api"' not in asset.text:
+                                raise ValueError
                     api = client.get("api/miniapp?actions=user_info")
                     if api.status_code == 403 and api.json().get("status") is False:
                         return
@@ -367,35 +379,58 @@ class DockerDriver:
     def logs(self, slug: str, tail: int = 100) -> str:
         return self._container(slug).logs(tail=tail, timestamps=False).decode(errors="replace")
 
+    def _backup(self, slug: str, db_name: str, db_user: str, password: str) -> str:
+        # Run in the provisioner on the backend network, even for stopped tenants.
+        directory = Path(self.backup_dir)
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryFile(dir=directory) as dump:
+                subprocess.run(
+                    ["mariadb-dump", "--no-defaults", "--single-transaction", "--quick", "--hex-blob",
+                     "--protocol=tcp", f"--host={self.mariadb_host}",
+                     f"--port={self.mariadb_port}", f"--user={db_user}", db_name],
+                    env={"PATH": os.environ.get("PATH", os.defpath), "MYSQL_PWD": password},
+                    stdout=dump, stderr=subprocess.DEVNULL, check=True, timeout=90,
+                )
+                if not dump.tell():
+                    raise BackupError("empty database backup")
+                dump.seek(0)
+                with tempfile.NamedTemporaryFile(dir=directory, delete=False, suffix=".part") as tmp:
+                    partial = Path(tmp.name)
+                    try:
+                        with gzip.GzipFile(fileobj=tmp, mode="wb", compresslevel=3) as archive:
+                            shutil.copyfileobj(dump, archive)
+                        tmp.flush()
+                        os.fsync(tmp.fileno())
+                        ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+                        target = directory / f"{slug}-{ts}.sql.gz"
+                        os.replace(partial, target)
+                    finally:
+                        partial.unlink(missing_ok=True)
+                return str(target)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.error("Backup failed for %s (%s)", slug, type(exc).__name__)
+            raise BackupError("database backup failed") from exc
+
     def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True) -> dict:
-        backup_path = None
+        if not SLUG_RE.fullmatch(slug) or db_name != "botsaz_" + slug.replace("-", "_") or db_user != db_name:
+            raise ProvisionError("instance and database do not match")
         try:
             container = self._container(slug)
         except docker.errors.NotFound:
             container = None
-        if backup:
-            if container is None:
-                raise ProvisionError("cannot back up missing container")
+        running = False
+        if container is not None:
             container.reload()
-            started_here = container.status != "running"
-            if started_here:
+            running = container.status == "running"
+            if running:
+                container.stop(timeout=15)
+        try:
+            backup_path = self._backup(slug, db_name, db_user, db_password) if backup else None
+        except BackupError:
+            if running:
                 container.start()
-            try:
-                code, out = container.exec_run(
-                    ["mysqldump", "--single-transaction", "-h", self.mariadb_host, f"-u{db_user}", db_name],
-                    environment={"MYSQL_PWD": db_password}, stderr=False,
-                )
-                if code or not out:
-                    raise ProvisionError("database backup failed")
-                import os
-                os.makedirs(self.backup_dir, exist_ok=True)
-                ts = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
-                backup_path = f"{self.backup_dir}/{slug}-{ts}.sql.gz"
-                with gzip.open(backup_path, "xb") as fh:
-                    fh.write(out)
-            finally:
-                if started_here:
-                    container.stop(timeout=15)
+            raise
         if container is not None:
             container.remove(force=True)
         self._remove_network_quiet(f"fx-{slug}-egress")

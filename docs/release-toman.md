@@ -5,7 +5,7 @@
 | محصول | نسخه | منبع |
 |---|---|---|
 | فاکسیما | ۱٫۴٫۱ | [کامیت 0112fa6](https://github.com/Mmd-Amir/Faoxima/commit/0112fa681ae652a00e27a4e124f13f0c04b5849e) |
-| پنل فروش چندسرویسی | ۰٫۹٫۵ | [کامیت 212cad3 از MirzaBot](https://github.com/mahdiMGF2/mirzabot/commit/212cad39205fd8fb5e2635b0f2e31b3a9de79f59) |
+| سرویس‌یار | ۰٫۹٫۵ | [کامیت 212cad3 از MirzaBot](https://github.com/mahdiMGF2/mirzabot/commit/212cad39205fd8fb5e2635b0f2e31b3a9de79f59) |
 
 نسخهٔ فاکسیما مطابق تگ گیت‌هاب است. فایل داخلی version عدد ۱٫۴٫۰ دارد. محصول دوم به دلیل بند ۳ فایل NOTICE با نام توصیفی عرضه می‌شود. در صفحهٔ حقوقی محصول، انتساب، مجوز و لینک کد حفظ شده‌اند.
 

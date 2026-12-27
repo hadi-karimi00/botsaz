@@ -174,17 +174,119 @@ async def test_receipt(db, tmp_path):
         assert len(list(tmp_path.iterdir())) == 1
 
 
-def test_backup_failure(tmp_path):
-    driver = DockerDriver("", "", "", "", 3306, "", str(tmp_path))
-    container = Mock(status="exited")
-    container.exec_run.return_value = (1, b"")
+@pytest.mark.parametrize("status", ["running", "exited"])
+def test_backup_failure(tmp_path, monkeypatch, status):
+    import subprocess
+    driver = DockerDriver("", "mariadb", "", "", 3306, "", str(tmp_path))
+    container = Mock(status=status)
     driver._container = Mock(return_value=container)
     driver.drop_db_and_user = Mock()
-    with pytest.raises(ProvisionError):
-        driver.delete("u-12345678", "db", "user", "pw")
-    container.stop.assert_called_once()
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired("dump", 90)))
+    with pytest.raises(ProvisionError, match="backup failed"):
+        driver.delete("u-12345678", "botsaz_u_12345678", "botsaz_u_12345678", "pw")
+    assert container.stop.call_count == container.start.call_count == int(status == "running")
+    container.exec_run.assert_not_called()
     container.remove.assert_not_called()
     driver.drop_db_and_user.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("status", ["running", "exited", "missing"])
+def test_delete_independent_of_product_image(tmp_path, monkeypatch, status):
+    import docker
+    import gzip
+    import subprocess
+    driver = DockerDriver("", "mariadb", "", "", 3306, "", str(tmp_path))
+    container = Mock(status=status)
+    driver._container = Mock(return_value=container)
+    if status == "missing":
+        driver._container.side_effect = docker.errors.NotFound("missing")
+    driver.drop_db_and_user = Mock()
+    driver._remove_network_quiet = Mock()
+
+    def dump(args, **kw):
+        assert args[0] == "mariadb-dump"
+        assert kw["env"]["MYSQL_PWD"] == "private"
+        assert "private" not in str(args)
+        container.remove.assert_not_called()
+        kw["stdout"].write(b"CREATE TABLE test (id int);")
+
+    monkeypatch.setattr(subprocess, "run", dump)
+    dbname = "botsaz_u_12345678"
+    result = driver.delete("u-12345678", dbname, dbname, "private")
+    with gzip.open(result["backup_path"]) as stream:
+        assert stream.read() == b"CREATE TABLE test (id int);"
+    container.exec_run.assert_not_called()
+    container.start.assert_not_called()
+    assert container.remove.call_count == int(status != "missing")
+    driver.drop_db_and_user.assert_called_once_with(dbname, dbname)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slug", ["faoxima", "mirza"])
+async def test_chat_delete_retry_after_backup_failure(db, monkeypatch, tmp_path, slug):
+    import subprocess
+    from types import SimpleNamespace
+    from app.bot import main
+    from app.db.models import Product
+    from app.provisioner import main as server
+    from app.provisioner.client import ProvisionerClient
+
+    async with db.begin() as s:
+        plan = await s.scalar(select(Plan).join(Product).where(Product.slug == slug, Plan.kind == "monthly"))
+        inst = await instances.create_purchase(s, user_id=1, product_id=plan.product_id, plan=plan,
+            bot_token="fake", admin_telegram_id=1, bot_username="fake_bot", idempotency_key="chat")
+        await instances.finalize_success(s, inst.id, "container")
+
+    monkeypatch.setattr(main, "SessionFactory", db)
+    monkeypatch.setattr(main, "deliver", AsyncMock())
+    monkeypatch.setattr(main.readiness, "notify", AsyncMock())
+    monkeypatch.setattr(main, "redis_cli", AsyncMock())
+    monkeypatch.setattr(server.settings, "provisioner_api_key", "test-secret")
+    monkeypatch.setattr(main, "provisioner", ProvisionerClient())
+    transport = httpx.ASGITransport(app=server.app)
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=transport, **kw))
+    driver = DockerDriver("", "mariadb", "", "", 3306, "", str(tmp_path))
+    container = Mock(status="running")
+    driver._container = Mock(return_value=container)
+    driver._remove_network_quiet = Mock()
+    driver.drop_db_and_user = Mock()
+    monkeypatch.setattr(server, "driver", driver)
+    monkeypatch.setattr(subprocess, "run", Mock(side_effect=subprocess.TimeoutExpired("dump", 90)))
+
+    bot = AsyncMock()
+    msg = SimpleNamespace(from_user=SimpleNamespace(id=1, username="owner"), chat=SimpleNamespace(id=1),
+                          bot=bot, photo=None, document=None, message_id=1, text="@wrong_bot")
+    query = SimpleNamespace(message=msg, from_user=msg.from_user, answer=AsyncMock(), data=f"inst:view:{inst.id}")
+    await main.on_callback(query, bot)
+    keyboard = main.deliver.await_args.args[3]
+    query.data = next(b.callback_data for row in keyboard.inline_keyboard for b in row if b.text == main.TEXTS["btn_delete"])
+    await main.on_callback(query, bot)
+    assert "@fake_bot" in main.deliver.await_args.args[2]
+    main.redis_cli.get.return_value = main.redis_cli.set.await_args.args[1]
+    main.redis_cli.delete.reset_mock()
+    await main.on_private_text(msg, bot)
+    container.stop.assert_not_called()
+    msg.text = "@fake_bot"
+    await main.on_private_text(msg, bot)
+    assert "بکاپ" in main.deliver.await_args.args[2]
+    main.redis_cli.delete.assert_not_awaited()
+    container.start.assert_called_once()
+    driver.drop_db_and_user.assert_not_called()
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "running"
+
+    def dump(*args, **kw):
+        kw["stdout"].write(b"CREATE TABLE test (id int);")
+
+    monkeypatch.setattr(subprocess, "run", dump)
+    await main.on_private_text(msg, bot)
+    main.redis_cli.delete.assert_awaited_once()
+    container.remove.assert_called_once()
+    driver.drop_db_and_user.assert_called_once_with(inst.db_name, inst.db_user)
+    async with db() as s:
+        assert (await s.get(Instance, inst.id)).status == "deleted"
 
 
 @pytest.mark.asyncio
@@ -504,6 +606,12 @@ async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
         inst = await instances.create_purchase(s, user_id=1, product_id=plan.product_id, plan=plan,
             bot_token="fake2", admin_telegram_id=1, bot_username="shop_bot", idempotency_key="order2")
         assert provisioning.payload(inst, plan)["image"] == api.S.mirza_image
+        assert "میرزا" in catalog[1]["desc_fa"] and catalog[1]["title_fa"] == "سرویس‌یار"
+        assert api.instance_view(inst, plan)["miniapp_launch"] is None
+        inst.status = "running"
+        view = api.instance_view(inst, plan)
+        assert view["miniapp_launch"] == "https://t.me/shop_bot?start=miniapp"
+        assert "/app " in view["miniapp_guide"]
         _, _, st = await admin.view(s,1,"admin:ask:preset:0")
         _, _, confirm = await admin.read_input(s,1,st,"۲۵۰٬۰۰۰")
         await admin.apply(s, billing.provisioner, 1, confirm)
@@ -590,7 +698,7 @@ def test_mirza_healthcheck(monkeypatch):
     monkeypatch.setattr(driver.httpx,"Client",lambda **kw: MockContext(client))
     client.get.side_effect=[
         httpx.Response(200,headers={"X-Botsaz-Instance":slug},text='<script src="./assets/index-s.js"></script><link href="./assets/index-s.css">'),
-        httpx.Response(200,headers={"Content-Type":"text/javascript"}),
+        httpx.Response(200,headers={"Content-Type":"text/javascript"},text=f'basename:"/{slug}/app",baseURL:window.location.origin+"/{slug}/api"'),
         httpx.Response(200,headers={"Content-Type":"text/css"}),
         httpx.Response(403,json={"status":False})]
     DockerDriver.verify_mirza("shop.example.org",slug)

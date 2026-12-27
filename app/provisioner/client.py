@@ -22,6 +22,14 @@ class ProvisionerClient:
                 resp = await client.request(method, self.base + path, headers=self.headers, **kw)
             except httpx.HTTPError as exc:
                 raise ProvisionerError("ارتباط با سرویس مدیریت برقرار نشد.") from exc
+            if method == "DELETE" and resp.status_code >= 400:
+                try:
+                    detail = resp.json().get("detail")
+                except (ValueError, AttributeError):
+                    detail = None
+                if detail == "backup_failed":
+                    raise ProvisionerError("تهیهٔ بکاپ دیتابیس ممکن نشد. حذف انجام نشد. دوباره تلاش کن یا با پشتیبانی تماس بگیر.", stage="backup")
+                raise ProvisionerError("حذف کامل نشد. وضعیت ربات را بررسی کن یا با پشتیبانی تماس بگیر.", stage="delete")
             if resp.status_code >= 400:
                 raise ProvisionerError(f"provisioner {method} {path} -> {resp.status_code}",
                                        stage="missing" if resp.status_code == 404 else None)

@@ -12,3 +12,8 @@ and validates the Telegram webhook secret header alongside Telegram IP checks. T
 The image uses the supervisor, PHP settings and storage helper from ../faoxima/platform.
 The adapter is distributed under AGPL-3.0-or-later. Publish the exact deployed sources and keep the
 source link in the adapted Mini App current if you deploy a fork.
+
+The seller lists the adaptation as «سرویس‌یار». Send /about for attribution and
+/app in private chat after registration to launch the Mini App. The [adapter](platform/miniapp.php)
+sets the router base to the instance path. The [upgrade helper](repair.sh) patches
+existing managed containers of this release without starting stopped instances.

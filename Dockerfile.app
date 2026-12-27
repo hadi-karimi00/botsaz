@@ -3,7 +3,7 @@
 FROM python:3.12-slim
 
 RUN apt-get -o Acquire::Retries=3 update \
-    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends curl ca-certificates \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends curl ca-certificates mariadb-client \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

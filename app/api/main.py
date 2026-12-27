@@ -115,6 +115,7 @@ def instance_view(inst: Instance, plan: Plan | None) -> dict:
         "billing_mode": inst.billing_mode, "is_trial": inst.is_trial,
         "plan_label": plan_label(plan) if plan else inst.billing_mode,
         "domain": inst.domain,
+        "miniapp_launch": readiness.miniapp_launch(inst),
         "miniapp_guide": readiness.instance_guide(inst) if inst.status == "running" else "",
         "expires_at": inst.expires_at.isoformat() if inst.expires_at else None,
         "created_at": inst.created_at.isoformat() if inst.created_at else None,
@@ -345,8 +346,8 @@ async def _manage(instance_id, uid, action, confirmation=""):
         return {"ok": True, "status": status}
     except inst_svc.InvalidOrder as exc:
         raise HTTPException(409, str(exc))
-    except ProvisionerError:
-        raise HTTPException(502, "operation failed")
+    except ProvisionerError as exc:
+        raise HTTPException(502, str(exc) if action == "delete" else "operation failed") from exc
 
 
 class DeleteRequest(BaseModel):

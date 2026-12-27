@@ -217,7 +217,7 @@ async def _instance_label(session, inst: Instance) -> str:
 async def _show_instance_detail(message: Message, uid: int, instance_id: int) -> None:
     async with SessionFactory() as session:
         inst = (await session.execute(select(Instance).where(Instance.id == instance_id))).scalar_one_or_none()
-        if inst is None or inst.user_id != uid:
+        if inst is None or inst.user_id != uid or inst.status == "deleted":
             await safe_edit(message, TEXTS["manage_empty"], kb.render_back_only(TEXTS, "menu:home"))
             return
         label = await _instance_label(session, inst)
@@ -232,6 +232,8 @@ async def _show_instance_detail(message: Message, uid: int, instance_id: int) ->
     buttons = kb.render_instance_detail(TEXTS, inst.id, inst.status, can_convert, can_renew)
     if inst.status == "running" and readiness.instance_guide(inst):
         buttons.inline_keyboard.insert(0, [kb.btn_blue("راهنمای فعال‌سازی مینی‌اپ", f"inst:guide:{inst.id}")])
+    if launch := readiness.miniapp_launch(inst):
+        buttons.inline_keyboard.insert(0, [kb.btn_url("ورود به مینی‌اپ ربات", launch)])
     await safe_edit(message, text, buttons)
 
 
@@ -256,6 +258,8 @@ async def _run_provision(client: Bot, message: Message, inst_id: int, payload: d
         if guide := readiness.instance_guide(inst):
             success_text += "\n" + TEXTS["install_success_miniapp"] + "\n\n" + guide
             rows.insert(1, [kb.btn_url("باز کردن BotFather", "https://t.me/BotFather")])
+        if launch := readiness.miniapp_launch(inst):
+            rows.insert(1, [kb.btn_url("ورود به مینی‌اپ ربات", launch)])
         await safe_edit(message, success_text, kb.markup(rows))
 
 
@@ -318,6 +322,8 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                 trial_hours=f"{trial[0].trial_hours} ساعت (یک بار)" if trial[0] else "غیرفعال",
             )
             buttons = kb.render_product_card(TEXTS, pid, bool(trial[0]))
+            if product.slug == "mirza":
+                buttons.inline_keyboard.insert(-1, [kb.btn_url("منبع اصلی • ربات میرزا", "https://github.com/mahdiMGF2/mirzabot")])
             buttons.inline_keyboard.insert(-1, [kb.btn_url("کد منبع و مجوز",
                 f"https://github.com/hadi-karimi00/botsaz/tree/main/products/{product.slug}")])
             await safe_edit(msg, text, buttons)
@@ -600,8 +606,8 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                 result = "موجودی کاربر کافی نیست."
             except inst_svc.InvalidOrder as exc:
                 result = str(exc)
-            except ProvisionerError:
-                result = "سرویس مدیریت پاسخ موفق نداد. وضعیت ربات را بررسی کن."
+            except ProvisionerError as exc:
+                result = str(exc) if st["action"] == "delete" else "سرویس مدیریت پاسخ موفق نداد. وضعیت ربات را بررسی کن."
             await safe_edit(msg, result, kb.render_back_only(TEXTS, "admin:stats"))
             return
 
@@ -872,13 +878,16 @@ async def on_private_text(message: Message, bot: Bot) -> None:
             async with SessionFactory() as session, session.begin():
                 await inst_svc.manage(session, provisioner, inst_id, uid, "delete", message.text)
         except inst_svc.InvalidOrder:
-            await deliver(client, uid, TEXTS["delete_wrong"])
+            await deliver(client, uid, TEXTS["delete_wrong"], kb.render_back_only(TEXTS, "menu:manage"))
             return
-        except ProvisionerError:
-            await deliver(client, uid, TEXTS["generic_error"])
+        except ProvisionerError as exc:
+            await deliver(client, uid, str(exc), kb.render_back_only(TEXTS, "menu:manage"))
+            await readiness.notify(f"⚠️ حذف سفارش #{inst_id} کامل نشد\n"
+                                   + ("فضای بکاپ و اتصال MariaDB را بررسی کن." if exc.stage == "backup"
+                                      else "وضعیت کانتینر و سرویس نصب را بررسی کن."))
             return
         await clear_state(uid)
-        await deliver(client, uid, TEXTS["delete_done"])
+        await deliver(client, uid, TEXTS["delete_done"], kb.render_back_only(TEXTS, "menu:manage"))
         return
 
 

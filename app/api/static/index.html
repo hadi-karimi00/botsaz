@@ -243,6 +243,13 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
     var box = $("plans"); box.innerHTML = "";
     var prod = state.products.find(function(p){ return p.id===state.productId; });
     $("product-info").textContent=prod ? prod.desc_fa : "محصولی برای فروش نیست.";
+    if(prod && prod.slug==="mirza"){
+      var source=document.createElement("a");
+      source.href="https://github.com/mahdiMGF2/mirzabot";
+      source.textContent="منبع اصلی • ربات میرزا";
+      source.target="_blank"; source.rel="noopener noreferrer";
+      $("product-info").append(" ", source);
+    }
     $("btn-buy").disabled=!prod || !prod.plans.length;
     if (!prod) { state.planId=null; return; }
     if (!prod.plans.some(p => p.id===state.planId)) state.planId = prod.plans.length ? prod.plans[0].id : null;
@@ -335,6 +342,10 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
         var row = document.createElement("div"); row.className="rowbtns"; row.style.marginTop="10px";
         function mkBtn(text, cls, fn){ var b=document.createElement("button"); b.type="button"; b.className="row "+(cls||"secondary"); b.textContent=text; b.onclick=fn; return b; }
         if (inst.status==="running"){
+          if(inst.miniapp_launch) row.appendChild(mkBtn("ورود به مینی‌اپ ربات","",function(){
+            if(tg && tg.openTelegramLink) tg.openTelegramLink(inst.miniapp_launch);
+            else window.location.href=inst.miniapp_launch;
+          }));
           row.appendChild(mkBtn("خاموش کردن","secondary",function(){ act(inst.id,"stop",loadBots); }));
           row.appendChild(mkBtn("ری‌استارت","secondary",function(){ act(inst.id,"restart",loadBots); }));
         } else if (inst.status==="stopped"){
@@ -345,9 +356,15 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
         var delBtn = mkBtn("حذف کامل از سرور","danger",function(){
           var inp = document.createElement("input"); inp.dir="ltr"; inp.placeholder="یوزرنیم ربات (بدون @) را دقیق بنویس";
           var confirmBtn = mkBtn("حذف قطعی","danger",function(){
+            confirmBtn.disabled=true;
+            confirmBtn.textContent="در حال بررسی و حذف…";
             api("/api/instances/"+inst.id, {method:"DELETE", headers:{"Content-Type":"application/json"},
               body: JSON.stringify({confirm_username: inp.value})})
-            .then(loadBots).catch(function(e){ setErr("global-err", e.message); });
+            .then(loadBots).catch(function(e){
+              confirmBtn.disabled=false;
+              confirmBtn.textContent="حذف قطعی";
+              setErr("global-err", e.message);
+            });
           });
           delWrap.innerHTML=""; delWrap.appendChild(inp); delWrap.appendChild(confirmBtn); inp.focus();
         });

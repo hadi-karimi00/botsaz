@@ -8,6 +8,7 @@ printf 'session.cookie_path=/%s/\nsession.name=MZ%s\n' "$URL_PATH" "${URL_PATH#u
 nginx -t
 php /opt/mirza/configure.php
 test -f /opt/mirza/ready
+php /opt/mirza/miniapp.php
 chown -R www-data:www-data /var/www/mirza
 chmod 600 config.php
 echo '* * * * * cd /var/www/mirza && /usr/local/bin/php cronbot/run.php' | crontab -u www-data -

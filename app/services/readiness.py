@@ -56,11 +56,22 @@ def owner_report(username, url, errors):
     return text
 
 
+def miniapp_launch(inst):
+    # Telegram must sign initData for the purchased bot, not the seller.
+    if inst.status == "running" and inst.bot_username and inst.meta.get("image") == S.mirza_image:
+        return f"https://t.me/{inst.bot_username}?start=miniapp"
+
+
 def instance_guide(inst):
     url = inst.meta.get("miniapp_url")
     if not url and inst.meta.get("job_id") and inst.meta.get("delivery_mode", S.instance_mode) != "polling":
         url = f"https://{S.panel_domain}/{inst.domain}/app/"
-    return guide(inst.bot_username, url) if url and inst.bot_username else ""
+    if not url or not inst.bot_username:
+        return ""
+    text = guide(inst.bot_username, url)
+    if inst.meta.get("image") == S.mirza_image:
+        text = "در ربات خریداری‌شده /start را بزن، مراحل عضویت را کامل کن و با /app مینی‌اپ را باز کن.\n\n" + text
+    return text
 
 
 async def notify(text, *, recipient=None):

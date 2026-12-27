@@ -10,7 +10,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
-from app.provisioner.driver import DockerDriver
+from app.provisioner.driver import BackupError, DockerDriver
 
 settings = get_settings()
 driver = DockerDriver(
@@ -203,5 +203,7 @@ def delete(slug: str, req: DeleteRequest) -> dict:
     try:
         result = driver.delete(slug, req.db_name, req.db_user, req.db_password, backup=req.backup)
         return {"ok": True, **result}
+    except BackupError as exc:
+        raise HTTPException(502, "backup_failed") from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)[:500]) from exc
+        raise HTTPException(502, "delete_failed") from exc

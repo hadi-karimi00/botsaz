@@ -12,6 +12,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.crypto import decrypt, encrypt, fingerprint
 from app.db.models import AuditLog, Instance, Plan, Product, User
 from app.services import wallet
@@ -30,13 +31,28 @@ async def owned(session, instance_id, uid, *, lock=False):
     return inst
 
 
+async def runtime_status(inst, client):
+    if inst.status == "provisioning":
+        return "در حال نصب"
+    if inst.status == "failed":
+        return "نصب ناموفق"
+    state = await client.status(inst.domain)
+    return {
+        "running": "روشن", "exited": "خاموش", "paused": "متوقف",
+        "restarting": "در حال راه‌اندازی مجدد", "created": "در انتظار شروع",
+        "missing": "کانتینر پیدا نشد", "dead": "نیازمند بررسی مدیر",
+    }.get(state, "نامشخص")
+
+
 async def manage(session, client, instance_id, uid, action, confirmation=""):
     inst = await owned(session, instance_id, uid, lock=True)
     if action == "delete":
         if inst.status == "provisioning" or not inst.bot_username or confirmation.strip().lstrip("@").lower() != inst.bot_username.lower():
             raise InvalidOrder("نام ربات یا وضعیت حذف معتبر نیست.")
         if inst.status != "failed":
-            await client.delete(inst.domain, inst.db_name, inst.db_user, decrypt(inst.db_password_encrypted), backup=True)
+            options = {"sqlite": True} if inst.meta.get("image") == get_settings().pasargad_image else {}
+            await client.delete(inst.domain, inst.db_name, inst.db_user, decrypt(inst.db_password_encrypted),
+                                backup=True, **options)
         inst.status = "deleted"
         return inst.status
     allowed = {"stop": "running", "restart": "running", "start": "stopped"}

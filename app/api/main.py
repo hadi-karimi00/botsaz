@@ -322,6 +322,17 @@ async def _owned_instance(session, instance_id: int, user_id: int) -> Instance:
     return inst
 
 
+@app.get("/api/instances/{instance_id}/status")
+async def instance_status(instance_id: int, user: User = Depends(current_user)) -> dict:
+    require_terms(user)
+    async with SessionFactory() as session:
+        inst = await _owned_instance(session, instance_id, user.id)
+    try:
+        return {"runtime": await inst_svc.runtime_status(inst, provisioner)}
+    except ProvisionerError as exc:
+        raise HTTPException(502, "وضعیت فعلی در دسترس نیست.") from exc
+
+
 @app.get("/api/instances/{instance_id}")
 async def get_instance(instance_id: int, user: User = Depends(current_user)) -> dict:
     require_terms(user)

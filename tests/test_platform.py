@@ -597,7 +597,7 @@ async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
         user = await s.get(User, 1)
         catalog = await api.catalog(user)
         upstream = Path(__file__).resolve().parents[1] / "products/faoxima/src/version"
-        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5"]
+        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5", "b0c20e6"]
         assert (await api.me(user))["preset"] == 199000
         for item in catalog:
             assert Decimal(item["plans"][0]["price_toman"]) == 199000
@@ -844,3 +844,96 @@ async def test_upgrade_stopped_bot_keeps_state(db, monkeypatch):
         assert "خاموش" in message and row.status == "stopped"
         assert row.meta["resources"] == after
         client.start.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pasargad_order_status_and_restart(db, monkeypatch):
+    from app.db.models import Product
+    from app.services import provisioning, readiness
+    from app.bot import keyboards
+
+    async with db.begin() as s:
+        plan = await s.scalar(select(Plan).join(Product).where(
+            Product.slug == "pasargad", Plan.kind == "monthly", Plan.months == 1))
+        assert plan.price_toman == 199000
+        inst = await instances.create_purchase(
+            s, user_id=1, product_id=plan.product_id, plan=plan, admin_telegram_id=2,
+            bot_token="test", bot_username="demo_bot", idempotency_key="new_pasargad")
+        payload = provisioning.payload(inst, plan)
+        assert payload["bot_username"] == "demo_bot"
+        assert payload["image"] == api.S.pasargad_image
+        await instances.finalize_success(s, inst.id, "container")
+        assert readiness.miniapp_launch(inst) == "https://t.me/demo_bot"
+        assert "پاسارگاد" in readiness.instance_guide(inst)
+    client = AsyncMock()
+    client.status.return_value = "running"
+    monkeypatch.setattr(api, "provisioner", client)
+    async with db.begin() as s:
+        owner, other = await s.get(User, 1), await s.get(User, 2)
+        with pytest.raises(api.HTTPException) as exc:
+            await api.instance_status(inst.id, other)
+        assert exc.value.status_code == 404
+        client.status.assert_not_awaited()
+        with pytest.raises(instances.InvalidOrder):
+            await instances.manage(s, client, inst.id, other.id, "restart")
+        client.restart.assert_not_awaited()
+        assert await api.instance_status(inst.id, owner) == {"runtime": "روشن"}
+        await instances.manage(s, client, inst.id, owner.id, "restart")
+        client.restart.assert_awaited_once_with(inst.domain)
+    from app.bot.main import TEXTS
+    rows = keyboards.render_instance_detail(TEXTS, inst.id, "running", False).inline_keyboard
+    actions = {btn.callback_data for row in rows for btn in row}
+    assert {f"inst:status:{inst.id}", f"inst:restart:{inst.id}"} <= actions
+
+
+def test_pasargad_install():
+    driver = DockerDriver("", "mariadb", "", "", 3306, "customerdata")
+    driver._client = Mock()
+    driver.create_db_and_user = Mock()
+    driver.verify_pasargad = Mock()
+    driver._setup_webhook = Mock()
+    container = driver._client.containers.create.return_value
+    container.exec_run.return_value = 0, b""
+    slug = "u-1234567890abcdef1234"
+    driver.provision(Mock(), slug=slug, image=api.S.pasargad_image, delivery_mode="webhook",
+                     domain="example.org", bot_token="test", bot_username="shop_bot",
+                     admin_telegram_id=1, db_name="db", db_user="user", db_password="test",
+                     max_connections=20, cpu=.5, mem_mb=256, pids_limit=96)
+    driver.create_db_and_user.assert_not_called()
+    args = driver.client.containers.create.call_args.kwargs
+    assert args["labels"]["platform.storage"] == "sqlite"
+    assert args["environment"]["BOT_USERNAME"] == "shop_bot"
+    assert not any(c.args[0] == "customerdata" for c in driver.client.networks.get.call_args_list)
+    driver.verify_pasargad.assert_called_once_with("example.org", slug)
+    driver._setup_webhook.assert_called_once_with("example.org", slug, "test")
+
+
+def test_pasargad_backup_fails_closed(tmp_path):
+    import io
+    import tarfile
+    from app.provisioner.driver import BackupError
+
+    slug = "u-1234567890abcdef1234"
+    dbname = "botsaz_" + slug.replace("-", "_")
+    driver = DockerDriver("", "mariadb", "", "", 3306, "", str(tmp_path))
+    container = Mock(status="running", labels={"platform.storage": "sqlite", "platform.instance_slug": slug})
+    driver._container = Mock(return_value=container)
+    driver._remove_network_quiet = Mock()
+    driver.drop_db_and_user = Mock()
+    container.get_archive.return_value = ([b"bad data"], {})
+    with pytest.raises(BackupError):
+        driver.delete(slug, dbname, dbname, "test", sqlite=True)
+    container.start.assert_called_once()
+    container.remove.assert_not_called()
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        for name, payload in [("bot.sqlite", b"SQLite format 3\x00"), ("bot.sqlite-wal", b"wal")]:
+            member = tarfile.TarInfo("data/" + name)
+            member.size = len(payload)
+            archive.addfile(member, io.BytesIO(payload))
+    container.get_archive.return_value = ([stream.getvalue()], {})
+    result = driver.delete(slug, dbname, dbname, "test", sqlite=True)
+    with tarfile.open(result["backup_path"]) as archive:
+        assert archive.extractfile("data/bot.sqlite-wal").read() == b"wal"
+    driver.drop_db_and_user.assert_not_called()
+    container.remove.assert_called_once()

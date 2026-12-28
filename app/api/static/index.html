@@ -216,7 +216,7 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
           for(const p of state.products){
             const tile=document.createElement("button"); tile.className="tile";
             const icon=document.createElement("b"), name=document.createElement("span"), version=document.createElement("em"), price=document.createElement("small");
-            icon.textContent=p.slug==="mirza"?"S":"F";name.textContent=p.title_fa;version.textContent="v"+p.version;
+            icon.textContent=p.slug==="pasargad"?"P":p.slug==="mirza"?"S":"F";name.textContent=p.title_fa;version.textContent=(p.slug==="pasargad"?"#":"v")+p.version;
             const prices=p.plans.filter(pl=>pl.kind==="monthly").map(pl=>Number(pl.price_toman));
             price.textContent=prices.length?"از "+money(Math.min(...prices))+" تومان":"مشاهدهٔ پلن‌ها";
             name.append(price);tile.append(icon,name,version);
@@ -243,10 +243,10 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
     var box = $("plans"); box.innerHTML = "";
     var prod = state.products.find(function(p){ return p.id===state.productId; });
     $("product-info").textContent=prod ? prod.desc_fa : "محصولی برای فروش نیست.";
-    if(prod && prod.slug==="mirza"){
+    if(prod && ["mirza","pasargad"].includes(prod.slug)){
       var source=document.createElement("a");
-      source.href="https://github.com/mahdiMGF2/mirzabot";
-      source.textContent="منبع اصلی • ربات میرزا";
+      source.href=prod.slug==="pasargad"?"https://github.com/alisystemit/Pasargad-Representatives-Bot-Telegram":"https://github.com/mahdiMGF2/mirzabot";
+      source.textContent=prod.slug==="pasargad"?"منبع اصلی • پاسارگاد":"منبع اصلی • ربات میرزا";
       source.target="_blank"; source.rel="noopener noreferrer";
       $("product-info").append(" ", source);
     }
@@ -341,6 +341,14 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
         if(inst.miniapp_guide) card.appendChild(guideBox(inst.miniapp_guide));
         var row = document.createElement("div"); row.className="rowbtns"; row.style.marginTop="10px";
         function mkBtn(text, cls, fn){ var b=document.createElement("button"); b.type="button"; b.className="row "+(cls||"secondary"); b.textContent=text; b.onclick=fn; return b; }
+        var live=document.createElement("div"); live.className="muted"; live.setAttribute("role","status");
+        card.appendChild(live);
+        row.appendChild(mkBtn("بررسی وضعیت","secondary",function(){
+          live.textContent="در حال بررسی…";
+          api("/api/instances/"+inst.id+"/status").then(function(r){
+            live.textContent="وضعیت اجرای ربات • "+r.runtime;
+          }).catch(function(){ live.textContent="دریافت وضعیت ممکن نشد. دوباره تلاش کن."; });
+        }));
         if (inst.status==="running"){
           if(inst.miniapp_launch) row.appendChild(mkBtn("باز کردن ربات","",function(){
             if(tg && tg.openTelegramLink) tg.openTelegramLink(inst.miniapp_launch);

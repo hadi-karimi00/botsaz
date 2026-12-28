@@ -115,3 +115,36 @@ def test_upstream_snapshot(product, expected):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     assert digest.hexdigest() == expected
+
+
+@pytest.mark.skipif(not PHP, reason="PHP CLI needed for the product adapter")
+def test_pasargad_rich_callback_and_fallback():
+    script = r"""
+    require $argv[1];
+    class Telegram {
+        public $error = 0;
+        public function call($method, $args) {
+            return ['method'=>$method, 'error_code'=>$this->error, 'body'=>$args];
+        }
+        public function sendMessage($chat, $text, $options) {
+            return ['text'=>$text, 'options'=>$options];
+        }
+    }
+    $client = new Telegram();
+    $options = ['reply_markup'=>['inline_keyboard'=>[[['text'=>'Admin', 'callback_data'=>'admin.home']]]]];
+    foreach ([0, 400, 404, 429] as $error) {
+        $client->error = $error;
+        echo json_encode(BotsazRich::send($client, 42, "Home\nOrders: 12", $options)), PHP_EOL;
+    }
+    """
+    import json
+    result = subprocess.check_output(
+        [PHP, "-r", script, str(PRODUCTS / "pasargad/Rich.php")], text=True
+    )
+    success, bad, unsupported, retry = map(json.loads, result.splitlines())
+    assert success["method"] == retry["method"] == "sendRichMessage"
+    rich = success["body"]["rich_message"]
+    assert rich["is_rtl"] and rich["blocks"][1]["type"] == "table"
+    assert rich["blocks"][-1]["buttons"][0]["callback_data"] == "admin.home"
+    assert bad == unsupported
+    assert bad["options"]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "admin.home"

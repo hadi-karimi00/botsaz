@@ -6,6 +6,7 @@ test -s .env || { echo "First install: sudo bash install.sh" >&2; exit 1; }
 docker compose config -q
 docker compose --profile images build faoxima-image
 docker compose --profile images build mirza-image
+docker compose --profile images build pasargad-image
 docker compose build sales-bot
 umask 077
 mkdir -p backups

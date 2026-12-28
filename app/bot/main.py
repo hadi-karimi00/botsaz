@@ -21,7 +21,7 @@ import httpx
 import redis.asyncio as aioredis
 import yaml
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, MenuButtonWebApp, Message, WebAppInfo
 from sqlalchemy import func, select
 
@@ -261,6 +261,34 @@ async def _run_provision(client: Bot, message: Message, inst_id: int, payload: d
         await safe_edit(message, success_text, kb.markup(rows))
 
 
+async def _my_bots(uid):
+    async with SessionFactory() as session:
+        mine = (await session.execute(
+            select(Instance).where(Instance.user_id == uid, Instance.status != "deleted")
+            .order_by(Instance.created_at.desc()).limit(20)
+        )).scalars().all()
+        items = []
+        for inst in mine:
+            items.append((inst.id, await _instance_label(session, inst)))
+    return items
+
+
+@app.message(Command("status", "restart"), F.chat.type == "private")
+async def manage_command(message: Message, bot: Bot) -> None:
+    uid = message.from_user.id
+    me = await ensure_user(uid, message.from_user.username)
+    if me.is_banned:
+        return
+    if not me.terms_accepted_at:
+        await deliver(bot, uid, "ابتدا /start را بزن و قوانین را بپذیر.")
+        return
+    await clear_state(uid)
+    items = await _my_bots(uid)
+    name = "ری‌استارت" if message.text.startswith("/restart") else "بررسی وضعیت"
+    prompt = f"ربات خودت را انتخاب کن و سپس «{name}» را بزن."
+    await deliver(bot, uid, prompt if items else TEXTS["manage_empty"], kb.render_instance_list(TEXTS, items))
+
+
 @app.callback_query()
 async def on_callback(query: CallbackQuery, bot: Bot) -> None:
     client = bot
@@ -322,7 +350,10 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             buttons = kb.render_product_card(TEXTS, pid, bool(trial[0]))
             if product.slug == "mirza":
                 buttons.inline_keyboard.insert(-1, [kb.btn_url("منبع اصلی • ربات میرزا", "https://github.com/mahdiMGF2/mirzabot")])
-            buttons.inline_keyboard.insert(-1, [kb.btn_url("کد منبع و مجوز",
+            if product.slug == "pasargad":
+                buttons.inline_keyboard.insert(-1, [kb.btn_url("منبع اصلی • پاسارگاد",
+                    "https://github.com/alisystemit/Pasargad-Representatives-Bot-Telegram")])
+            buttons.inline_keyboard.insert(-1, [kb.btn_url("مشخصات و منبع محصول",
                 f"https://github.com/hadi-karimi00/botsaz/tree/main/products/{product.slug}")])
             await safe_edit(msg, text, buttons)
 
@@ -436,14 +467,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
 
         elif data == "menu:manage":
             await clear_state(uid)
-            async with SessionFactory() as session:
-                mine = (await session.execute(
-                    select(Instance).where(Instance.user_id == uid, Instance.status != "deleted")
-                    .order_by(Instance.created_at.desc()).limit(20)
-                )).scalars().all()
-                items = []
-                for inst in mine:
-                    items.append((inst.id, await _instance_label(session, inst)))
+            items = await _my_bots(uid)
             if not items:
                 await safe_edit(msg, TEXTS["manage_empty"], kb.render_back_only(TEXTS))
             else:
@@ -476,7 +500,15 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             action, inst_id = data.split(":")[1], int(data.split(":")[-1])
             async with SessionFactory() as session:
                 inst = await inst_svc.owned(session, inst_id, uid)
-            if action == "logs":
+            if action == "status":
+                try:
+                    current = await inst_svc.runtime_status(inst, provisioner)
+                except ProvisionerError:
+                    current = "دریافت وضعیت ممکن نشد. دوباره تلاش کن."
+                await safe_edit(msg, f"@{inst.bot_username}\nوضعیت اجرا: {current}\nوضعیت اشتراک: {status_label(inst.status)}",
+                                kb.markup([[kb.btn_blue("بررسی دوباره", data)],
+                                           [kb.btn_red(TEXTS["btn_back"], f"inst:view:{inst_id}")]]))
+            elif action == "logs":
                 try:
                     logs = await provisioner.logs(inst.domain, tail=60)
                 except ProvisionerError as exc:

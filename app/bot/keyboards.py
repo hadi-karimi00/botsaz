@@ -93,7 +93,7 @@ def render_instance_list(t: dict, items: list[tuple[int, str]]) -> InlineKeyboar
 
 
 def render_instance_detail(t: dict, instance_id: int, status: str, can_convert: bool, can_renew: bool = False) -> InlineKeyboardMarkup:
-    rows = []
+    rows = [[btn_blue("بررسی وضعیت", f"inst:status:{instance_id}")]]
     if status == "running":
         rows.append([btn_blue(t["btn_restart"], f"inst:restart:{instance_id}"),
                      btn_red(t["btn_stop"], f"inst:stop:{instance_id}")])

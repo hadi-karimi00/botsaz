@@ -45,6 +45,10 @@ class ProvisionerClient:
     async def get_job(self, job_id: str) -> dict:
         return await self._req("GET", f"/jobs/{job_id}")
 
+    async def status(self, slug: str) -> str:
+        result = await self._req("GET", f"/instances/{slug}/status", timeout=5)
+        return result["status"]
+
     async def exists(self, slug: str) -> bool:
         return (await self._req("GET", f"/instances/{slug}/exists"))["exists"]
 
@@ -57,9 +61,9 @@ class ProvisionerClient:
     async def restart(self, slug: str) -> None:
         await self._req("POST", f"/instances/{slug}/restart")
 
-    async def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True) -> dict:
+    async def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True, sqlite: bool = False) -> dict:
         return await self._req("DELETE", f"/instances/{slug}", json={
-            "db_name": db_name, "db_user": db_user, "db_password": db_password, "backup": backup,
+            "db_name": db_name, "db_user": db_user, "db_password": db_password, "backup": backup, "sqlite": sqlite,
         })
 
     async def logs(self, slug: str, tail: int = 100) -> str:

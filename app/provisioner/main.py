@@ -51,6 +51,7 @@ class ProvisionRequest(BaseModel):
     image: str
     delivery_mode: str = "polling"  # polling | webhook
     domain: str | None = None
+    bot_username: str | None = None
     bot_token: str
     admin_telegram_id: int
     db_name: str
@@ -65,6 +66,7 @@ class DeleteRequest(BaseModel):
     db_user: str
     db_password: str
     backup: bool = True
+    sqlite: bool = False
 
 
 def _run_job(job_id: str, req: ProvisionRequest) -> None:
@@ -77,7 +79,7 @@ def _run_job(job_id: str, req: ProvisionRequest) -> None:
         result = driver.provision(
             stage_cb,
             slug=req.slug, image=req.image, delivery_mode=req.delivery_mode,
-            domain=req.domain, bot_token=req.bot_token,
+            domain=req.domain, bot_token=req.bot_token, bot_username=req.bot_username,
             admin_telegram_id=req.admin_telegram_id,
             db_name=req.db_name, db_user=req.db_user, db_password=req.db_password,
             max_connections=req.max_connections,
@@ -120,6 +122,7 @@ def readiness() -> dict:
             client.images.get(settings.product_image)
             if settings.instance_mode == "webhook":
                 client.images.get(settings.mirza_image)
+                client.images.get(settings.pasargad_image)
         except Exception:
             errors.append("image")
         try:
@@ -138,8 +141,10 @@ def readiness() -> dict:
 
 @app.post("/jobs/provision", status_code=202, dependencies=[Depends(require_key)])
 def provision(req: ProvisionRequest, background: BackgroundTasks) -> dict:
-    if req.image not in (settings.product_image, settings.mirza_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
+    if req.image not in (settings.product_image, settings.mirza_image, settings.pasargad_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
         raise HTTPException(400, "invalid product configuration")
+    if req.image == settings.pasargad_image and (req.delivery_mode != "webhook" or not req.bot_username):
+        raise HTTPException(400, "Pasargad requires a verified username and HTTPS webhook")
     if req.delivery_mode != "polling" and req.domain != settings.panel_domain:
         raise HTTPException(400, "domain required")
     job_id = req.job_id or uuid.uuid4().hex
@@ -170,6 +175,14 @@ def _op(slug: str, fn) -> dict:
         return {"ok": True}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)[:500]) from exc
+
+
+@app.get("/instances/{slug}/status", dependencies=[Depends(require_key)])
+def runtime_status(slug: str) -> dict:
+    try:
+        return {"status": driver.status(slug)}
+    except Exception as exc:
+        raise HTTPException(502, "status unavailable") from exc
 
 
 @app.get("/instances/{slug}/exists", dependencies=[Depends(require_key)])
@@ -203,7 +216,7 @@ def logs(slug: str, tail: int = 100) -> dict:
 @app.delete("/instances/{slug}", dependencies=[Depends(require_key)])
 def delete(slug: str, req: DeleteRequest) -> dict:
     try:
-        result = driver.delete(slug, req.db_name, req.db_user, req.db_password, backup=req.backup)
+        result = driver.delete(slug, req.db_name, req.db_user, req.db_password, backup=req.backup, sqlite=req.sqlite)
         return {"ok": True, **result}
     except BackupError as exc:
         raise HTTPException(502, "backup_failed") from exc

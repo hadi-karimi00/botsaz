@@ -27,6 +27,7 @@ GROUPS = {
     "paid": "خریداران",
     "new": "بدون خرید",
     "faoxima": "فاکسیما",
+    "pasargad": "پنل‌ساز پاسارگاد",
     "mirza": "سرویس‌یار",
 }
 STATUS = {
@@ -54,7 +55,7 @@ def audience(group):
         return users
     if group == "new":
         return users.where(~User.id.in_(paid))
-    if group in ("faoxima", "mirza"):
+    if group in ("faoxima", "mirza", "pasargad"):
         orders = orders.join(Product).where(
             Product.slug == group, Instance.status != "deleted"
         )

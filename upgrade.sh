@@ -22,4 +22,5 @@ if ! docker compose run --rm --no-deps migrate; then
 fi
 docker compose up -d --no-deps --no-build --force-recreate provisioner api worker sales-bot
 bash products/mirza/repair.sh
+bash products/simorgh/repair.sh
 docker compose ps

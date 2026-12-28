@@ -53,7 +53,7 @@ function miniapi_dispatch(string $route, string $method): void
         json_out(['ok' => true, 'session' => auth_sign('session', $loginUid, time() + 30 * 86400)]);
     }
 
-    $sessionUid = !empty($_SERVER['HTTP_X_TELEGRAM_INIT_DATA']) ? null : auth_verify('session', (string) ($_SERVER['HTTP_X_SESSION'] ?? ''));
+    $sessionUid = auth_verify('session', (string) ($_SERVER['HTTP_X_SESSION'] ?? ''));
     if ($sessionUid !== null) {
         $known = get_user($sessionUid);
         if ($known === null) {
@@ -65,9 +65,7 @@ function miniapi_dispatch(string $route, string $method): void
     }
     $uid = (int) $tgUser['id'];
     upsert_user($uid, (string) ($tgUser['username'] ?? ''), (string) ($tgUser['first_name'] ?? ''));
-    if (is_blocked($uid)) json_out(['error'=>'این حساب مسدود است.'],403);
-    if ($route === 'owner') hosted_owner($uid, $method);
-    if ($uid !== (int)cfg('admin_id') && !is_member($uid)) {
+    if (!is_member($uid)) {
         json_out(['ok' => false, 'error' => 'برای استفاده از مینی‌اپ ابتدا در کانال‌های اجباری عضو شوید.'], 403);
     }
     $user = get_user($uid);
@@ -75,7 +73,6 @@ function miniapi_dispatch(string $route, string $method): void
     if ($route === 'me' && $method === 'GET') {
         json_out([
             'store_name' => store_name(),
-            'owner' => $uid === (int)cfg('admin_id') && !empty($_SERVER['HTTP_X_TELEGRAM_INIT_DATA']),
             'test_enabled' => test_enabled(),
             'online_enabled' => zarinpal_ready(),
             'user_id' => $uid,

@@ -57,7 +57,6 @@ function show_menu(int $chat, int $uid, ?int $old = null): void
         hide_reply_keyboard($chat);
         setting_set('keyboard_active', '0');
     }
-    if (hosted_home($chat, $old, home_text((string)(get_user($uid)['first_name'] ?? '')), main_menu_markup($uid), false)) return;
     screen($chat, $old, '<b>منوی اصلی</b>' . "\n" . 'یکی از گزینه‌های زیر را انتخاب کنید.', main_menu_markup($uid));
 }
 
@@ -120,9 +119,7 @@ function show_home(int $chat, int $uid, string $name, ?int $old = null): void
         hide_reply_keyboard($chat);
         setting_set('keyboard_active', '0');
     }
-    $home = home_text($name);
-    $buttons = main_menu_markup($uid);
-    if (!hosted_home($chat, $old, $home, $buttons, false)) screen($chat, $old, $home, $buttons);
+    screen($chat, $old, home_text($name), main_menu_markup($uid));
 }
 
 function handle_message(array $m): void

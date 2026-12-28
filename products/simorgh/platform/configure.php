@@ -11,7 +11,7 @@ $config = [
     'db_host'=>getenv('DB_HOST'), 'db_name'=>getenv('DB_NAME'), 'db_user'=>getenv('DB_USER'), 'db_pass'=>getenv('DB_PASS'),
     'webhook_secret'=>hash('sha256', $token.'_faoxima_webhook_secret'),
     'app_secret'=>hash_hmac('sha256', 'simorgh/'.$slug, getenv('DB_PASS')),
-    'webapp_url'=>'https://'.getenv('DOMAIN').'/'.$slug, 'store_name'=>'سیمرغ',
+    'webapp_url'=>'https://'.getenv('DOMAIN').'/'.$slug, 'store_name'=>'',
 ];
 if (!file_put_contents('config.tmp', "<?php\nreturn ".var_export($config,true).";\n") ||
     !rename('config.tmp','config.php') || !touch('installed.lock')) throw new RuntimeException('Cannot save config');

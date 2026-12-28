@@ -118,8 +118,6 @@ function admin_screen(int $chat, ?int $old, string $text, ?string $markup): void
         hide_reply_keyboard($chat);
         setting_set('akbmap:' . $chat, '');
     }
-    if ($markup !== null && $text === admin_home_text() && (int)cfg('admin_id') === $chat &&
-        hosted_home($chat, $old, $text, $markup, true)) return;
     screen_edit($chat, $old, $text, $markup);
 }
 

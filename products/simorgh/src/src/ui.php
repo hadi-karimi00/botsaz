@@ -268,7 +268,7 @@ function menu_rows(int $uid): array
     $rows[] = [['label' => label_of('account'), 'callback' => 'account', 'color' => color_of('account')],
                ['label' => label_of('referral'), 'callback' => 'referral', 'color' => color_of('referral')]];
     if (miniapp_url() !== '') {
-        $rows[] = [['label' => label_of('miniapp'), 'web' => miniapp_url(), 'color' => color_of('miniapp')]];
+        $rows[] = [['label' => label_of('miniapp'), 'web' => miniapp_url($uid), 'color' => color_of('miniapp')]];
     }
     $rows[] = [['label' => label_of('support'), 'callback' => 'support_center', 'color' => color_of('support')]];
     if (is_admin($uid)) {

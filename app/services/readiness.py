@@ -72,7 +72,7 @@ def instance_guide(inst):
     if inst.meta.get("image") in (S.mirza_image, S.simorgh_image):
         text = "در ربات خریداری‌شده /start را بزن، مراحل عضویت را کامل کن و از دکمهٔ منوی همان ربات مینی‌اپ را باز کن.\n\n" + text
     if inst.meta.get("image") == S.simorgh_image:
-        text += "\nتو مالک فروشگاه سیمرغ هستی. در مینی‌اپ «مدیریت فروشگاه» را بزن و محصول بساز. برای تحویل خودکار، موجودی پنل اضافه کن یا اتصال PasarGuard را در مدیریت ربات تنظیم کن."
+        text += "\nتو مالک فروشگاه سیمرغ هستی. در چت ربات /start را بزن و از پنل مدیریت، محصول و روش تحویل را تنظیم کن."
     return text
 
 

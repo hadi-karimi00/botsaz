@@ -13,7 +13,6 @@ require_once __DIR__ . '/gateway.php';
 require_once __DIR__ . '/bot.php';
 require_once __DIR__ . '/admin.php';
 require_once __DIR__ . '/miniapi.php';
-require_once __DIR__ . '/hosted.php';
 
 // ارتقای خودکار دیتابیس یک‌بار برای هر نسخه (برای نصب‌های قبلی)
 if (is_installed() && setting_get('schema_version', '') !== '17') {

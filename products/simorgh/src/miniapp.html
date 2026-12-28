@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0b0e18" id="themeMeta">
 <title>__STORE_NAME__</title>
 <link rel="icon" href="assets/favicon.png">
@@ -132,17 +132,6 @@ details.faq p{color:var(--muted);font-size:13px;margin-top:8px;white-space:pre-w
 @keyframes sp{to{transform:rotate(360deg)}}
 .codebox{display:flex;gap:8px;align-items:center;margin-bottom:4px}.codebox .field{flex:1;margin:0}.codebox .btn{width:auto;padding:0 18px;height:48px;margin:0}
 .kv-stack{flex-direction:column;align-items:stretch;gap:6px}.kv-stack .val{font-size:14px;font-weight:700;color:var(--text)}
-
-#ownerLaunch{margin:0 0 14px;width:100%;background:var(--card);color:var(--text);border:1px solid var(--accent)}
-#ownerLaunch[hidden]{display:none}
-.owner-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--text);background:var(--card);border:1px solid var(--line);padding:13px 14px;margin:6px 0;width:100%;min-height:48px;border-radius:15px;text-align:start;font-size:14px;overflow-wrap:anywhere}
-.owner-row small{display:block;color:var(--muted);margin-top:5px}
-.owner-row b{color:var(--info);font-size:13px}
-html[data-theme="light"] .owner-row b{color:#214bb8}
-.owner-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.owner-grid button{margin:0}
-button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-@media(prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
@@ -154,14 +143,7 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 </header>
 <main id="main">
 
-  <section class="view" id="v-owner">
-    <div class="sec">مدیریت فروشگاه</div>
-    <div class="owner-grid"><button class="owner-row" data-go="home">بازگشت به فروشگاه</button>
-    <button class="owner-row" data-go="owner">تازه‌سازی</button></div>
-    <div id="ownerData" style="margin-top:14px" aria-live="polite"></div>
-  </section>
   <section class="view on" id="v-home">
-    <button id="ownerLaunch" hidden class="btn" data-go="owner">مدیریت فروشگاه ‹</button>
     <div class="hero">
       <div class="lbl">موجودی کیف پول</div>
       <div class="amt"><b id="hBal">0</b><span>تومان</span></div>
@@ -250,7 +232,7 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 var tg = window.Telegram && window.Telegram.WebApp;
 var INIT = "";
 var SESS = "";
-try { SESS = sessionStorage.getItem("ps_session:"+location.pathname) || ""; } catch(e) { SESS = ""; }
+try { SESS = localStorage.getItem("ps_session") || ""; } catch(e) { SESS = ""; }
 function authHeaders(){ var x = {}; if (INIT) x["X-Telegram-Init-Data"] = INIT; if (SESS) x["X-Session"] = SESS; return x; }
 function hasAuth(){ return !!(INIT || SESS); }
 function hashRaw(){ return (location.hash || "").replace(/^#/, ""); }
@@ -313,10 +295,6 @@ function setTheme(t){
 function currentTheme(){ return document.documentElement.getAttribute("data-theme") || "dark"; }
 
 function go(view, tab){
-  if(view==="owner"){
-    if(!S.me || !S.me.owner) return;
-    owner();
-  }
   $$(".view").forEach(function(v){ v.classList.remove("on"); });
   var sec = $("#v-"+view); if (sec) sec.classList.add("on");
   $$("nav button").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-go")===view); });
@@ -333,7 +311,6 @@ function panelRow(p){
 
 function renderHome(){
   var me = S.me || {};
-  $("#ownerLaunch").hidden=!me.owner;
   $("#hBal").textContent = fa(me.balance||0);
   $("#sPanels").textContent = fa(S.panels.filter(function(p){ return p.status==="active"; }).length);
   $("#sOrders").textContent = fa(S.orders.length);
@@ -623,72 +600,6 @@ document.addEventListener("click", function(e){
   if (t.id === "scrim") closeSheet();
 });
 
-/* Hosted owner dashboard. The server checks signed Telegram data on every request. */
-var overview;
-var sections = {users:"کاربران",tickets:"تیکت‌ها",orders:"سفارش‌ها",panels:"موجودی پنل‌ها",services:"سرویس‌ها",shop:"پلن‌ها و محصولات",finance:"تنظیمات پرداخت",store:"تنظیمات فروشگاه",support:"پشتیبانی",report:"گزارش‌ها"};
-async function owner(action, el){
-  if (!S.me || !S.me.owner || (el && el.disabled)) return;
-  if (el) el.disabled=true;
-  try {
-    var result=await api("owner", action ? {method:"POST",json:true,body:JSON.stringify(action)} : {});
-    if (action && action.action==="chat") {
-      toast("منوی مدیریت را در گفت‌وگوی ربات ببینید.");
-      return;
-    }
-    overview=result;
-    var o=result;
-    S.me.test_enabled=o.test;
-    renderHome();
-    $("#ownerData").innerHTML =
-      '<div class="hero"><div class="lbl">فروش سفارش‌های تکمیل‌شده</div><div class="amt"><b>'+fa(o.revenue)+'</b><span>تومان</span></div></div>'+
-      '<div class="stats">'+[[o.users,"کاربر"],[o.active,"پنل فعال"],[o.tickets,"تیکت باز"]].map(function(m){
-        return '<div class="stat"><b>'+fa(m[0])+'</b><span>'+m[1]+'</span></div>';
-      }).join("")+'</div>'+
-      '<button class="owner-row" id="toggleTest">تست رایگان <b>'+(o.test?"فعال • غیرفعال کن":"غیرفعال • فعال کن")+'</b></button>'+
-      '<div class="sec">محصولات و قیمت‌ها</div><button class="btn primary" id="newProduct">＋ افزودن محصول</button>'+
-      (o.products.map(function(p){
-        return '<button class="owner-row" data-price="'+Number(p.id)+'"><span>'+esc(p.name)+'<small>'+
-          (Number(p.pg_enabled)?"تحویل خودکار":fa(p.stock)+" پنل آماده")+'</small></span><b>'+money(p.price)+' ‹</b></button>';
-      }).join("") || '<button class="owner-row" data-chat="shop">تنظیم مدت‌های فروش در ربات ‹</button>')+
-      '<div class="sec">ابزارهای مدیریت در چت ربات</div><div class="owner-grid">'+Object.keys(sections).map(function(k){
-        return '<button class="owner-row" data-chat="'+k+'">'+sections[k]+' ‹</button>';
-      }).join("")+'</div><div class="sec">۱۰ سفارش اخیر</div>'+
-      (o.orders.map(function(r){
-        return '<div class="owner-row"><span>'+esc(r.name || "سفارش")+'<small>'+money(r.amount)+'</small></span>'+tag(r.status)+'</div>';
-      }).join("") || '<div class="empty">سفارشی ثبت نشده است.</div>');
-    if(action){ closeSheet(); toast("تغییرات ذخیره شد"); await refresh(); }
-  } catch(e){ toast(e.message); }
-  finally { if(el) el.disabled=false; }
-}
-$("#v-owner").addEventListener("click",function(e){
-  var btn=e.target.closest("button");
-  if(!btn || !overview) return;
-  if(btn.dataset.chat) owner({action:"chat",page:"admin_"+btn.dataset.chat},btn);
-  if(btn.id==="toggleTest") owner({action:"test",enabled:!overview.test},btn);
-  if(btn.id==="newProduct"){
-    if(!overview.plans.length) return toast("ابتدا یک مدت فروش در مدیریت ربات فعال کنید");
-    sheet('<h3>محصول جدید</h3><label for="planNameInput">نام پلن</label><input class="field" id="planNameInput" maxlength="100">'+
-          '<label for="pPlan">مدت</label><select class="field" id="pPlan">'+
-          overview.plans.map(function(d){return '<option value="'+Number(d.months)+'">'+esc(d.label || d.months+" ماه")+'</option>';}).join("")+
-          '</select><label for="pValue">قیمت به تومان</label><input class="field" id="pValue" type="number" inputmode="numeric">'+
-          '<p class="note">پس از ثبت، محصول برای فروش نمایش داده می‌شود. تحویل دستی است تا موجودی پنل یا اتصال خودکار را در ربات تنظیم کنید.</p>'+
-          '<button class="btn primary" id="addProduct">ثبت و انتشار</button>');
-    $("#addProduct").onclick=function(){
-      owner({action:"create",name:$("#planNameInput").value.trim(),plan:Number($("#pPlan").value),price:Number($("#pValue").value)},this);
-    };
-  }
-  if(btn.dataset.price){
-    var p=overview.products.find(function(x){return String(x.id)===btn.dataset.price;});
-    sheet('<div class="sec">'+esc(p.name)+'</div><label for="newPrice">قیمت جدید به تومان</label><input class="field" type="number" inputmode="numeric" min="1" max="1000000000" id="newPrice" value="'+Number(p.price)+'"><button class="btn primary" id="savePrice">ذخیرهٔ قیمت</button>');
-    $("#savePrice").onclick=function(){
-      var n=Number($("#newPrice").value);
-      if(!Number.isInteger(n)||n<1||n>1000000000) return toast("قیمت معتبر وارد کنید");
-      if(n===Number(p.price)) return closeSheet();
-      owner({action:"price",id:Number(p.id),price:n,previous:Number(p.price)},this);
-    };
-  }
-});
-
 async function refresh(){
   var r = await Promise.all([api("me"), api("panels"), api("orders"), api("products"), api("transactions")]);
   S.me = r[0]; S.panels = r[1].panels||[]; S.orders = r[2].orders||[]; S.products = r[3].products||[]; S.plans = r[3].plans||[]; S.tx = r[4].items||[];
@@ -706,7 +617,7 @@ async function boot(){
       var d = await r.json();
       if (d.ok && d.session) {
         SESS = d.session;
-        try { sessionStorage.setItem("ps_session:"+location.pathname, SESS); } catch(e) {}
+        try { localStorage.setItem("ps_session", SESS); } catch(e) {}
       } else {
         toast(d.error || "ورود ناموفق بود.");
       }
@@ -718,13 +629,13 @@ async function boot(){
     $("#main").insertAdjacentHTML("afterbegin", '<div class="note">برای ورود، از دکمه‌ی «ورود به مینی‌اپ» داخل ربات استفاده کنید.</div>');
     return;
   }
-  try{ await refresh(); loadAvatar(); if(S.me.owner && new URLSearchParams(location.search).has("owner")) go("owner"); }
+  try{ await refresh(); loadAvatar(); }
   catch(e){
     var msg = (e && e.message) || "خطا در ارتباط با سرور";
     // نشست ذخیره‌شده‌ای که دیگر معتبر نیست پاک می‌شود تا ورود تازه از ربات کار کند
     if (/نشست|داخل ربات/.test(msg)) {
       SESS = "";
-      try { sessionStorage.removeItem("ps_session:"+location.pathname); } catch(x) {}
+      try { localStorage.removeItem("ps_session"); } catch(x) {}
       $("#main").insertAdjacentHTML("afterbegin", '<div class="note">نشست شما منقضی شده است. از دکمه‌ی «ورود به مینی‌اپ» داخل ربات دوباره وارد شوید.</div>');
     }
     toast(msg);

@@ -441,7 +441,8 @@ async def test_admin_settings_and_search(db, monkeypatch):
         assert await pricing.get_setting(s, "support_username") == "@support"
 
 
-def test_telegram_menu_and_webhook(monkeypatch):
+@pytest.mark.parametrize("simorgh", [False, True])
+def test_telegram_menu_and_webhook(monkeypatch, simorgh):
     from app.provisioner import driver
 
     client = Mock()
@@ -450,6 +451,7 @@ def test_telegram_menu_and_webhook(monkeypatch):
     menu = {"type": "default"}
     slug = "u-0123456789abcdef1234"
     prefix = f"https://bot.example.com/{slug}"
+    hook = prefix + ("/webhook.php" if simorgh else "/index.php")
 
     def respond(url, json):
         nonlocal menu
@@ -458,14 +460,19 @@ def test_telegram_menu_and_webhook(monkeypatch):
         if method == "setChatMenuButton":
             menu = json["menu_button"]
         if method == "setWebhook":
-            assert json["url"] == prefix + "/index.php"
-        result = {"getChatMenuButton": menu, "getWebhookInfo": {"url": prefix + "/index.php"}}.get(method, True)
+            assert json["url"] == hook
+            if simorgh:
+                assert json["allowed_updates"] == ["message", "callback_query"]
+                assert not json["drop_pending_updates"]
+            else:
+                assert "allowed_updates" not in json
+        result = {"getChatMenuButton": menu, "getWebhookInfo": {"url": hook}}.get(method, True)
         return httpx.Response(200, json={"ok": True, "result": result})
 
     client.post.side_effect = respond
     instance = DockerDriver("", "", "", "", 3306, "")
-    instance._setup_webhook("bot.example.com", slug, "fake")
-    assert menu["web_app"]["url"] == prefix + "/app/"
+    instance._setup_webhook("bot.example.com", slug, "fake", simorgh=simorgh)
+    assert menu["web_app"]["url"] == prefix + ("/miniapp.php" if simorgh else "/app/")
     assert calls == ["setWebhook", "getWebhookInfo", "setChatMenuButton", "getChatMenuButton"]
 
 
@@ -532,7 +539,7 @@ def test_new_tenant_path_and_router():
     assert args["labels"][router + ".rule"] == f"Host(`{host}`) && (Path(`/{slug}`) || PathPrefix(`/{slug}/`))"
     assert args["labels"][router + ".tls.certresolver"] == "le"
     driver.verify_webapp.assert_called_once_with(host, slug)
-    driver._setup_webhook.assert_called_once_with(host, slug, "fake")
+    driver._setup_webhook.assert_called_once_with(host, slug, "fake", simorgh=False)
 
 
 @pytest.mark.parametrize("failure", ["menu", "dns", "stale", "timeout", "rate_limit", "conflict", "default_menu", "delayed_menu"])
@@ -904,8 +911,8 @@ def test_simorgh_install():
     args = driver.client.containers.create.call_args.kwargs
     assert args["environment"]["BOT_USERNAME"] == "shop_bot"
     assert any(c.args[0] == "customerdata" for c in driver.client.networks.get.call_args_list)
-    driver.verify_simorgh.assert_called_once_with("example.org", slug)
-    driver._setup_webhook.assert_called_once_with("example.org", slug, "test")
+    driver.verify_simorgh.assert_called_once_with("example.org", slug, "test")
+    driver._setup_webhook.assert_called_once_with("example.org", slug, "test", simorgh=True)
 
 
 @pytest.mark.asyncio

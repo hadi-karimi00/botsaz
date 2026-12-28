@@ -105,6 +105,7 @@ def test_mirza_php_routes():
 
 @pytest.mark.parametrize(("product", "expected"), [
     ("faoxima", "82e1ec0ed7139da3a0e694faa4e0881b95ceb80bc48e9c7aeba9fc331b3e7cd0"),
+    ("simorgh", "629115d4122e9dd2bbfaebd3dcdf8ce4ff238e1fbf4973bfc839ef86055348ea"),
     ("mirza", "34f5ee74393d6f7062f51482775481535544465c1f23203ca447faf7be7d7e63"),
 ])
 def test_upstream_snapshot(product, expected):
@@ -147,28 +148,35 @@ def test_simorgh_config_and_restart(tmp_path):
 
 
 @pytest.mark.skipif(not PHP, reason="PHP CLI required")
-def test_simorgh_rich_home():
-    from aiogram.types import InputRichMessage
-
-    script = r"""
-    require $argv[1];
-    function setting_get($k){return 'inline';}
-    function cfg($k){return 'stub';}
-    function store_name(){return 'Shop';}
-    function get_user($id){return ['balance'=>42];}
-    function money($n){return (string)$n;}
-    function scalar($sql,$args){return 1;}
-    function tg_raw($token,$method,$params){
-        echo $params['rich_message'], PHP_EOL;
-        static $first = true;
-        if ($first){$first=false;return ['error_code'=>400];}
-        return ['ok'=>true];
+@pytest.mark.parametrize("foreign", [False, True])
+def test_simorgh_existing_webhook_repair(tmp_path, foreign):
+    import json
+    stage(PRODUCTS / "simorgh", tmp_path, ["src/bootstrap.php"])
+    base = "https://shop.invalid/" + SLUG
+    (tmp_path / "config.php").write_text(
+        f"<?php return ['webapp_url'=>'{base}', 'bot_token'=>'offline', 'webhook_secret'=>'test'];"
+    )
+    (tmp_path / "src/telegram.php").write_text("""<?php
+    function tg_raw($token, $method, $params) {
+        static $registered = false;
+        if ($method === 'getWebhookInfo') {
+            $url = getenv('FOREIGN') ?: cfg('webapp_url').($registered ? '/webhook.php' : '/index.php');
+            return ['ok'=>true,'result'=>['url'=>$url]];
+        }
+        $registered = true;
+        file_put_contents('calls', json_encode([$method,$params])."\\n", FILE_APPEND);
+        return ['ok'=>true,'result'=>true];
     }
-    hosted_home(5,null,'Welcome','{"inline_keyboard":[[{"text":"Buy","callback_data":"buy_panel"}]]}',false);
-    """
-    lines = subprocess.check_output([PHP, "-r", script, PRODUCTS / "simorgh/src/src/hosted.php"], text=True)
-    rich, fallback = map(InputRichMessage.model_validate_json, lines.splitlines())
-    assert rich.blocks[0].text[0].type == "custom_emoji"
-    assert isinstance(fallback.blocks[0].text, str)
-    assert rich.blocks[1:] == fallback.blocks[1:]
-    assert rich.blocks[-1].buttons[0].callback_data == "buy_panel"
+    """)
+    result = subprocess.run([PHP], cwd=tmp_path, input=(PRODUCTS / "simorgh/repair.php").read_bytes(),
+                            env=dict(os.environ, FOREIGN="https://else.invalid" if foreign else "",
+                                     RESTORE_DEFAULT_MENU="0"))
+    if foreign:
+        assert result.returncode and not (tmp_path / "calls").exists()
+        return
+    assert result.returncode == 0
+    hook, menu = map(json.loads, (tmp_path / "calls").read_text().splitlines())
+    assert hook[0] == "setWebhook" and hook[1]["url"] == base + "/webhook.php"
+    assert json.loads(hook[1]["allowed_updates"]) == ["message", "callback_query"]
+    assert hook[1]["drop_pending_updates"] == "false"
+    assert json.loads(menu[1]["menu_button"])["web_app"]["url"] == base + "/miniapp.php"

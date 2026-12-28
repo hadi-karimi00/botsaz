@@ -342,7 +342,7 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
         var row = document.createElement("div"); row.className="rowbtns"; row.style.marginTop="10px";
         function mkBtn(text, cls, fn){ var b=document.createElement("button"); b.type="button"; b.className="row "+(cls||"secondary"); b.textContent=text; b.onclick=fn; return b; }
         if (inst.status==="running"){
-          if(inst.miniapp_launch) row.appendChild(mkBtn("ورود به مینی‌اپ ربات","",function(){
+          if(inst.miniapp_launch) row.appendChild(mkBtn("باز کردن ربات","",function(){
             if(tg && tg.openTelegramLink) tg.openTelegramLink(inst.miniapp_launch);
             else window.location.href=inst.miniapp_launch;
           }));

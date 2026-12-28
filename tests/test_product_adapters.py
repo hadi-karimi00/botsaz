@@ -1,4 +1,5 @@
 """Regression tests against the pinned source trees. Never contact Telegram or a billing provider."""
+import hashlib
 import os
 import re
 import shutil
@@ -31,7 +32,8 @@ def run_twice(cmd, folder):
 
 
 @pytest.mark.skipif(not PHP, reason="PHP CLI needed for the product adapter")
-def test_mirza_tenant(tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_mirza_tenant(tmp_path, legacy):
     product = PRODUCTS / "mirza"
     bundle = next((product / "src/app/assets").glob("index-*.js")).name
     stage(product, tmp_path, [
@@ -44,6 +46,9 @@ def test_mirza_tenant(tmp_path):
     script.write_text(script.read_text().replace('"/api"', f'"/{SLUG}/api"'))
     index = tmp_path / "index.php"
     index.write_text(index.read_text().replace("#-----------telegram_ip_ranges", "// HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN"))
+    if legacy:
+        anchor = '$admin_ids = select("admin", "id_admin"'
+        index.write_text(index.read_text().replace(anchor, '// botsaz-miniapp\n// /start miniapp\n' + anchor))
     run_twice([PHP, str(product / "platform/miniapp.php")], tmp_path)
     assert f'basename:"/{SLUG}/app"' in script.read_text()
     assert f'/{SLUG}/api/keyboard' in (tmp_path / "panel/js/sort_keyboard.js").read_text()
@@ -53,8 +58,10 @@ def test_mirza_tenant(tmp_path):
     assert 'dirname(__DIR__, 2)' in agent and "checktelegramip()" in agent
     assert "empty($agentWebhookSecret['secret']) || !webhookSecretMatches" in agent
     assert (tmp_path / "function.php").read_bytes() == (product / "src/function.php").read_bytes()
-    alert = (tmp_path / "cronbot/alert_balance.php").read_text()
-    assert alert.index("if (!empty($sent['ok']))") < alert.index('update("user", "low_balance_alert_sent"')
+    alert = "cronbot/alert_balance.php"
+    assert (tmp_path / alert).read_bytes() == (product / "src" / alert).read_bytes()
+    assert "/start miniapp" not in index.read_text()
+    assert "// botsaz-attribution" in index.read_text()
 
 
 @pytest.mark.skipif(not PHP, reason="PHP CLI needed for the product adapter")
@@ -64,8 +71,8 @@ def test_faoxima_tenant(tmp_path):
     report = "src/Admin/Web/Pages/ReportsRequestHelpers.php"
     stage(product, tmp_path, [account, report, "vpnbot/Default/index.php"])
     run_twice(["sh", str(product / "platform/compat.sh")], tmp_path)
-    assert "is_numeric($user['register']" in (tmp_path / account).read_text()
-    assert (tmp_path / report).read_text().count("a.id_admin COLLATE utf8mb4_unicode_ci") == 2
+    for path in (account, report):
+        assert (tmp_path / path).read_bytes() == (product / "src" / path).read_bytes()
     agent = (tmp_path / "vpnbot/Default/index.php").read_text()
     assert "dirname(__DIR__, 2) . '/'" in agent
     assert agent.index("chdir(__DIR__)") < agent.index("require_once 'botapi.php'")
@@ -81,3 +88,17 @@ def test_mirza_php_routes():
         assert re.fullmatch(pattern, f"/{SLUG}/{path}")
     for path in ["config.php", "panel/inc/db.php", "api/utils.php", "vpnbot/Default/index.php", "vpnbot/123DemoBot/config.php"]:
         assert not re.fullmatch(pattern, f"/{SLUG}/{path}")
+
+
+@pytest.mark.parametrize(("product", "expected"), [
+    ("faoxima", "82e1ec0ed7139da3a0e694faa4e0881b95ceb80bc48e9c7aeba9fc331b3e7cd0"),
+    ("mirza", "34f5ee74393d6f7062f51482775481535544465c1f23203ca447faf7be7d7e63"),
+])
+def test_upstream_snapshot(product, expected):
+    """Pinned trees compared with upstream commits documented in each SOURCE.md."""
+    root = PRODUCTS / product / "src"
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    assert digest.hexdigest() == expected

@@ -233,7 +233,7 @@ async def _show_instance_detail(message: Message, uid: int, instance_id: int) ->
     if inst.status == "running" and readiness.instance_guide(inst):
         buttons.inline_keyboard.insert(0, [kb.btn_blue("راهنمای فعال‌سازی مینی‌اپ", f"inst:guide:{inst.id}")])
     if launch := readiness.miniapp_launch(inst):
-        buttons.inline_keyboard.insert(0, [kb.btn_url("ورود به مینی‌اپ ربات", launch)])
+        buttons.inline_keyboard.insert(0, [kb.btn_url("باز کردن ربات", launch)])
     await safe_edit(message, text, buttons)
 
 
@@ -258,8 +258,6 @@ async def _run_provision(client: Bot, message: Message, inst_id: int, payload: d
         if guide := readiness.instance_guide(inst):
             success_text += "\n" + TEXTS["install_success_miniapp"] + "\n\n" + guide
             rows.insert(1, [kb.btn_url("باز کردن BotFather", "https://t.me/BotFather")])
-        if launch := readiness.miniapp_launch(inst):
-            rows.insert(1, [kb.btn_url("ورود به مینی‌اپ ربات", launch)])
         await safe_edit(message, success_text, kb.markup(rows))
 
 

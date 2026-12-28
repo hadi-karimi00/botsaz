@@ -44,5 +44,4 @@ request, from us. The license text ships inside the image at
 `/var/www/faoxima/LICENSE`.
 
 [compat.sh](platform/compat.sh) applies [targeted substitutions](platform/compat.sed)
-at startup to handle missing registration dates, mixed report collations and the
-working directory of reseller bots. The vendored source remains unchanged.
+at startup only to resolve the working directory of reseller bots. The vendored source remains unchanged.

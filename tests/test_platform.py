@@ -610,8 +610,8 @@ async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
         assert api.instance_view(inst, plan)["miniapp_launch"] is None
         inst.status = "running"
         view = api.instance_view(inst, plan)
-        assert view["miniapp_launch"] == "https://t.me/shop_bot?start=miniapp"
-        assert "/app " in view["miniapp_guide"]
+        assert view["miniapp_launch"] == "https://t.me/shop_bot"
+        assert "دکمهٔ منوی" in view["miniapp_guide"]
         _, _, st = await admin.view(s,1,"admin:ask:preset:0")
         _, _, confirm = await admin.read_input(s,1,st,"۲۵۰٬۰۰۰")
         await admin.apply(s, billing.provisioner, 1, confirm)

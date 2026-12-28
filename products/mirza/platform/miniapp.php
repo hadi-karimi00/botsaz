@@ -31,29 +31,23 @@ $anchor = '$admin_ids = select("admin", "id_admin"';
 if (!str_contains($index, $anchor) || !str_contains($index, 'HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN')) {
     throw new RuntimeException('Unexpected webhook adapter');
 }
-if (!str_contains($index, '// botsaz-miniapp')) {
-    $handler = <<<'CODE'
-// botsaz-miniapp
+// Keep the attribution required by NOTICE. Delegate /start and other commands to upstream.
+$notice = <<<'CODE'
+// botsaz-attribution
 if (($Chat_type ?? '') === 'private' && $text === '/about') {
     sendmessage($from_id, 'سرویس‌یار • نسخهٔ تغییر‌یافته از <a href="https://github.com/mahdiMGF2/mirzabot">ربات میرزا (MirzaBot)</a> ۰٫۹٫۵ • <a href="https://github.com/hadi-karimi00/botsaz/tree/main/products">کد منبع و مجوز</a>', null, 'HTML');
     return;
 }
-if (($Chat_type ?? '') === 'private' && in_array($text, ['/app', '/start miniapp'], true)) {
-    $account = select('user', '*', 'id', $from_id, 'select');
-    $settings = config_all('setting');
-    if ($account && (($settings['roll_Status'] ?? '') !== 'rolleon' || !empty($account['roll_Status'])
-        || select('admin', 'id_admin', 'id_admin', $from_id, 'select'))) {
-        $menu = json_encode(['inline_keyboard'=>[[['text'=>'باز کردن مینی‌اپ',
-            'web_app'=>['url'=>'https://'.$domainhosts.'/app/']]]]], JSON_UNESCAPED_UNICODE);
-        sendmessage($from_id, 'برای مشاهده و مدیریت سرویس‌ها، مینی‌اپ را باز کن.', $menu, 'HTML');
-    } else {
-        sendmessage($from_id, 'ابتدا /start را بزن و ثبت‌نام را کامل کن. سپس /app را بفرست.', null, 'HTML');
-    }
-    return;
-}
 CODE;
+$legacy = strpos($index, '// botsaz-miniapp');
+if ($legacy !== false) {
+    $end = strpos($index, $anchor, $legacy);
+    if ($end === false) throw new RuntimeException('Unexpected legacy handler');
+    $index = substr($index, 0, $legacy).substr($index, $end);
+}
+if (!str_contains($index, '// botsaz-attribution')) {
     $pos = strpos($index, $anchor);
-    writeChanged('index.php', substr($index, 0, $pos).$handler."\n".substr($index, $pos));
+    writeChanged('index.php', substr($index, 0, $pos).$notice."\n".substr($index, $pos));
 }
 
 // The upstream web panel assumes a dedicated origin.
@@ -79,17 +73,4 @@ PHP;
     $source = str_replace("if (!\$agentWebhookSecret['created'] && \$agentWebhookSecret['secret'] !== '' && !webhookSecretMatches",
         "if (empty(\$agentWebhookSecret['secret']) || !webhookSecretMatches", $source);
     writeChanged($agent, $source);
-}
-
-// A failed Telegram request must leave the user eligible for the next cron run.
-$alerts = 'cronbot/alert_balance.php';
-$job = file_get_contents($alerts);
-if (!str_contains($job, '$sent = sendmessage(')) {
-    $job = preg_replace(
-        '~^(    update\("user", "low_balance_alert_sent", "1", .*?;)[\r\n]+    (sendmessage\(.*?;)\r?$~m',
-        '    $sent = $2'."\n".'    if (!empty($sent[\'ok\'])) {'."\n    ".'$1'."\n    }",
-        $job, 1, $changes
-    );
-    if ($changes !== 1) throw new RuntimeException('Unexpected balance alert job');
-    writeChanged($alerts, $job);
 }

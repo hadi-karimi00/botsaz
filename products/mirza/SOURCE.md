@@ -14,10 +14,9 @@ The adapter is distributed under AGPL-3.0-or-later. Publish the exact deployed s
 source link in the adapted Mini App current if you deploy a fork.
 
 The seller lists the adaptation as «سرویس‌یار». Send /about for attribution and
-/app in private chat after registration to launch the Mini App. The [adapter](platform/miniapp.php)
+use the Telegram menu button after registration to launch the Mini App. The [adapter](platform/miniapp.php)
 sets the router base to the instance path. The [upgrade helper](repair.sh) patches
 existing managed containers of this release without starting stopped instances.
 
 The runtime adapter also scopes web-panel cookies, keyboard requests and API
-documentation to the instance, adapts agent webhook paths and preserves retries
-on failed low-balance alerts. See the [product verification report](../../docs/product-audit-fa.md).
+documentation to the instance, and adapts agent webhook paths. The original notification and payment code is used unchanged. See the [product verification report](../../docs/product-audit-fa.md).

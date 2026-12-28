@@ -23,7 +23,7 @@ from app.db.models import (
 )
 from app.provisioner.client import ProvisionerClient, ProvisionerError
 from app.services import instances, scaling, wallet
-from app.services.pricing import get_setting
+from app.services.pricing import CATALOG, get_setting
 
 PAGE = 8
 LABEL = {
@@ -237,7 +237,7 @@ async def view(s, uid, data):
     if kind == "settings":
         rows = []
         lines = ["تنظیمات فروشنده", "قیمت‌ها به تومان هستند."]
-        for item in await s.scalars(select(Product).order_by(Product.id)):
+        for item in await s.scalars(select(Product).where(Product.slug.in_(CATALOG)).order_by(Product.id)):
             rows.append(
                 [button(f"پلن‌ها و قیمت‌های {item.title_fa}", f"admin:product:{item.id}")]
             )

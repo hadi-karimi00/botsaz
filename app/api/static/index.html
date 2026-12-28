@@ -124,7 +124,7 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
       <div class="chiprow" id="plans"></div>
       <label>توکن ربات (از BotFather)</label>
       <input id="in-token" type="password" dir="ltr" placeholder="123456:ABC-..." autocomplete="off">
-      <label>آیدی عددی ادمین ربات</label>
+      <label id="admin-label" for="in-admin">آیدی عددی ادمین ربات</label>
       <input id="in-admin" type="text" inputmode="numeric" dir="ltr" placeholder="123456789">
       <div id="buy-err" class="err"></div>
       <div id="buy-ok" class="ok"></div>
@@ -216,7 +216,7 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
           for(const p of state.products){
             const tile=document.createElement("button"); tile.className="tile";
             const icon=document.createElement("b"), name=document.createElement("span"), version=document.createElement("em"), price=document.createElement("small");
-            icon.textContent=p.slug==="pasargad"?"P":p.slug==="mirza"?"S":"F";name.textContent=p.title_fa;version.textContent=(p.slug==="pasargad"?"#":"v")+p.version;
+            icon.textContent=p.slug==="simorgh"?"🪶":p.slug==="mirza"?"S":"F";name.textContent=p.title_fa;version.textContent="v"+p.version;
             const prices=p.plans.filter(pl=>pl.kind==="monthly").map(pl=>Number(pl.price_toman));
             price.textContent=prices.length?"از "+money(Math.min(...prices))+" تومان":"مشاهدهٔ پلن‌ها";
             name.append(price);tile.append(icon,name,version);
@@ -242,11 +242,14 @@ a{color:inherit}#support-box{padding:12px;text-align:center}
   function renderPlans(){
     var box = $("plans"); box.innerHTML = "";
     var prod = state.products.find(function(p){ return p.id===state.productId; });
+    $("in-admin").readOnly = !!prod && prod.slug==="simorgh";
+    $("admin-label").textContent=$("in-admin").readOnly ? "مالک سیمرغ • حساب خودت" : "آیدی عددی ادمین ربات";
+    if ($("in-admin").readOnly && state.me) $("in-admin").value=state.me.telegram_id;
     $("product-info").textContent=prod ? prod.desc_fa : "محصولی برای فروش نیست.";
-    if(prod && ["mirza","pasargad"].includes(prod.slug)){
+    if(prod && ["mirza","simorgh"].includes(prod.slug)){
       var source=document.createElement("a");
-      source.href=prod.slug==="pasargad"?"https://github.com/alisystemit/Pasargad-Representatives-Bot-Telegram":"https://github.com/mahdiMGF2/mirzabot";
-      source.textContent=prod.slug==="pasargad"?"منبع اصلی • پاسارگاد":"منبع اصلی • ربات میرزا";
+      source.href=prod.slug==="simorgh"?"https://github.com/vexrondev/Simorgh-Bot":"https://github.com/mahdiMGF2/mirzabot";
+      source.textContent=prod.slug==="simorgh"?"منبع اصلی • سیمرغ":"منبع اصلی • ربات میرزا";
       source.target="_blank"; source.rel="noopener noreferrer";
       $("product-info").append(" ", source);
     }

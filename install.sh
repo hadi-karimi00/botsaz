@@ -172,7 +172,7 @@ docker compose config -q
 info "Building application and Faoxima…"
 docker compose --profile images build faoxima-image
 docker compose --profile images build mirza-image
-docker compose --profile images build pasargad-image
+docker compose --profile images build simorgh-image
 docker compose build sales-bot
 docker compose up -d --no-build traefik api
 info "Waiting up to 3 minutes for Let's Encrypt and https://$domain …"

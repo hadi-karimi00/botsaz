@@ -61,9 +61,9 @@ class ProvisionerClient:
     async def restart(self, slug: str) -> None:
         await self._req("POST", f"/instances/{slug}/restart")
 
-    async def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True, sqlite: bool = False) -> dict:
+    async def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True) -> dict:
         return await self._req("DELETE", f"/instances/{slug}", json={
-            "db_name": db_name, "db_user": db_user, "db_password": db_password, "backup": backup, "sqlite": sqlite,
+            "db_name": db_name, "db_user": db_user, "db_password": db_password, "backup": backup,
         })
 
     async def logs(self, slug: str, tail: int = 100) -> str:

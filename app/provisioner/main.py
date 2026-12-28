@@ -66,7 +66,6 @@ class DeleteRequest(BaseModel):
     db_user: str
     db_password: str
     backup: bool = True
-    sqlite: bool = False
 
 
 def _run_job(job_id: str, req: ProvisionRequest) -> None:
@@ -122,7 +121,7 @@ def readiness() -> dict:
             client.images.get(settings.product_image)
             if settings.instance_mode == "webhook":
                 client.images.get(settings.mirza_image)
-                client.images.get(settings.pasargad_image)
+                client.images.get(settings.simorgh_image)
         except Exception:
             errors.append("image")
         try:
@@ -141,10 +140,10 @@ def readiness() -> dict:
 
 @app.post("/jobs/provision", status_code=202, dependencies=[Depends(require_key)])
 def provision(req: ProvisionRequest, background: BackgroundTasks) -> dict:
-    if req.image not in (settings.product_image, settings.mirza_image, settings.pasargad_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
+    if req.image not in (settings.product_image, settings.mirza_image, settings.simorgh_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
         raise HTTPException(400, "invalid product configuration")
-    if req.image == settings.pasargad_image and (req.delivery_mode != "webhook" or not req.bot_username):
-        raise HTTPException(400, "Pasargad requires a verified username and HTTPS webhook")
+    if req.image == settings.simorgh_image and (req.delivery_mode != "webhook" or not req.bot_username):
+        raise HTTPException(400, "Simorgh requires a verified username and HTTPS webhook")
     if req.delivery_mode != "polling" and req.domain != settings.panel_domain:
         raise HTTPException(400, "domain required")
     job_id = req.job_id or uuid.uuid4().hex
@@ -216,7 +215,7 @@ def logs(slug: str, tail: int = 100) -> dict:
 @app.delete("/instances/{slug}", dependencies=[Depends(require_key)])
 def delete(slug: str, req: DeleteRequest) -> dict:
     try:
-        result = driver.delete(slug, req.db_name, req.db_user, req.db_password, backup=req.backup, sqlite=req.sqlite)
+        result = driver.delete(slug, req.db_name, req.db_user, req.db_password, backup=req.backup)
         return {"ok": True, **result}
     except BackupError as exc:
         raise HTTPException(502, "backup_failed") from exc

@@ -597,7 +597,7 @@ async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
         user = await s.get(User, 1)
         catalog = await api.catalog(user)
         upstream = Path(__file__).resolve().parents[1] / "products/faoxima/src/version"
-        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5", "b0c20e6"]
+        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5", "3.4.0"]
         assert (await api.me(user))["preset"] == 199000
         for item in catalog:
             assert Decimal(item["plans"][0]["price_toman"]) == 199000
@@ -847,24 +847,25 @@ async def test_upgrade_stopped_bot_keeps_state(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_pasargad_order_status_and_restart(db, monkeypatch):
+async def test_simorgh_order_status_and_restart(db, monkeypatch):
     from app.db.models import Product
     from app.services import provisioning, readiness
     from app.bot import keyboards
 
     async with db.begin() as s:
         plan = await s.scalar(select(Plan).join(Product).where(
-            Product.slug == "pasargad", Plan.kind == "monthly", Plan.months == 1))
+            Product.slug == "simorgh", Plan.kind == "monthly", Plan.months == 1))
         assert plan.price_toman == 199000
         inst = await instances.create_purchase(
             s, user_id=1, product_id=plan.product_id, plan=plan, admin_telegram_id=2,
-            bot_token="test", bot_username="demo_bot", idempotency_key="new_pasargad")
+            bot_token="test", bot_username="demo_bot", idempotency_key="new_simorgh")
         payload = provisioning.payload(inst, plan)
         assert payload["bot_username"] == "demo_bot"
-        assert payload["image"] == api.S.pasargad_image
+        assert inst.admin_telegram_id == 1
+        assert payload["image"] == api.S.simorgh_image
         await instances.finalize_success(s, inst.id, "container")
         assert readiness.miniapp_launch(inst) == "https://t.me/demo_bot"
-        assert "پاسارگاد" in readiness.instance_guide(inst)
+        assert "سیمرغ" in readiness.instance_guide(inst)
     client = AsyncMock()
     client.status.return_value = "running"
     monkeypatch.setattr(api, "provisioner", client)
@@ -886,57 +887,25 @@ async def test_pasargad_order_status_and_restart(db, monkeypatch):
     assert {f"inst:status:{inst.id}", f"inst:restart:{inst.id}"} <= actions
 
 
-def test_pasargad_install():
+def test_simorgh_install():
     driver = DockerDriver("", "mariadb", "", "", 3306, "customerdata")
     driver._client = Mock()
     driver.create_db_and_user = Mock()
-    driver.verify_pasargad = Mock()
+    driver.verify_simorgh = Mock()
     driver._setup_webhook = Mock()
     container = driver._client.containers.create.return_value
     container.exec_run.return_value = 0, b""
     slug = "u-1234567890abcdef1234"
-    driver.provision(Mock(), slug=slug, image=api.S.pasargad_image, delivery_mode="webhook",
+    driver.provision(Mock(), slug=slug, image=api.S.simorgh_image, delivery_mode="webhook",
                      domain="example.org", bot_token="test", bot_username="shop_bot",
                      admin_telegram_id=1, db_name="db", db_user="user", db_password="test",
                      max_connections=20, cpu=.5, mem_mb=256, pids_limit=96)
-    driver.create_db_and_user.assert_not_called()
+    driver.create_db_and_user.assert_called_once_with("db", "user", "test", 20)
     args = driver.client.containers.create.call_args.kwargs
-    assert args["labels"]["platform.storage"] == "sqlite"
     assert args["environment"]["BOT_USERNAME"] == "shop_bot"
-    assert not any(c.args[0] == "customerdata" for c in driver.client.networks.get.call_args_list)
-    driver.verify_pasargad.assert_called_once_with("example.org", slug)
+    assert any(c.args[0] == "customerdata" for c in driver.client.networks.get.call_args_list)
+    driver.verify_simorgh.assert_called_once_with("example.org", slug)
     driver._setup_webhook.assert_called_once_with("example.org", slug, "test")
-
-
-def test_pasargad_backup_fails_closed(tmp_path):
-    import io
-    import tarfile
-    from app.provisioner.driver import BackupError
-
-    slug = "u-1234567890abcdef1234"
-    dbname = "botsaz_" + slug.replace("-", "_")
-    driver = DockerDriver("", "mariadb", "", "", 3306, "", str(tmp_path))
-    container = Mock(status="running", labels={"platform.storage": "sqlite", "platform.instance_slug": slug})
-    driver._container = Mock(return_value=container)
-    driver._remove_network_quiet = Mock()
-    driver.drop_db_and_user = Mock()
-    container.get_archive.return_value = ([b"bad data"], {})
-    with pytest.raises(BackupError):
-        driver.delete(slug, dbname, dbname, "test", sqlite=True)
-    container.start.assert_called_once()
-    container.remove.assert_not_called()
-    stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode="w") as archive:
-        for name, payload in [("bot.sqlite", b"SQLite format 3\x00"), ("bot.sqlite-wal", b"wal")]:
-            member = tarfile.TarInfo("data/" + name)
-            member.size = len(payload)
-            archive.addfile(member, io.BytesIO(payload))
-    container.get_archive.return_value = ([stream.getvalue()], {})
-    result = driver.delete(slug, dbname, dbname, "test", sqlite=True)
-    with tarfile.open(result["backup_path"]) as archive:
-        assert archive.extractfile("data/bot.sqlite-wal").read() == b"wal"
-    driver.drop_db_and_user.assert_not_called()
-    container.remove.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1068,3 +1037,40 @@ async def test_invite_exclusions_and_paging(db):
         for page, dest in [(0, 1), (1, 0)]:
             _, markup = await referrals.history(s, 2, "joined", page)
             assert markup.inline_keyboard[0][0].callback_data == f"ref:joined:{dest}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("history", [False, True])
+async def test_catalog_replacement_preserves_failed_orders(db, history):
+    from runpy import run_path
+    from alembic.operations import Operations
+    from alembic.migration import MigrationContext
+    from app.db.models import Product
+
+    upgrade = run_path("alembic/versions/e80934_retire_legacy.py")["upgrade"]
+
+    def migrate(conn):
+        with Operations.context(MigrationContext.configure(conn)):
+            upgrade()
+
+    async with db.begin() as s:
+        product = await s.scalar(select(Product).where(Product.slug == "simorgh"))
+        pid = product.id
+        if history:
+            plan = await s.scalar(select(Plan).where(Plan.product_id == pid, Plan.kind == "trial"))
+            order = await instances.create_purchase(
+                s, user_id=1, product_id=pid, plan=plan, admin_telegram_id=1,
+                bot_token="offline", bot_username="test", idempotency_key="old-test")
+            await instances.finalize_failure(s, order.id, "offline")
+        product.slug = "pasargad"
+        await s.flush()
+        await (await s.connection()).run_sync(migrate)
+    async with db() as s:
+        await pricing.seed_if_empty(s)
+        previous = await s.get(Product, pid)
+        if history:
+            assert previous and not previous.is_active
+            assert (await s.get(Instance, order.id)).status == "failed"
+        else:
+            assert previous is None
+        assert set(await s.scalars(select(Product.slug).where(Product.is_active))) == set(pricing.CATALOG)

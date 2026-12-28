@@ -118,12 +118,12 @@ services:
       context: ./products
       dockerfile: mirza/Dockerfile
 
-  pasargad-image:
+  simorgh-image:
     profiles: ["images"]
-    image: botsaz/pasargad:b0c20e6
+    image: botsaz/simorgh:3.4.0
     build:
       context: ./products
-      dockerfile: pasargad/Dockerfile
+      dockerfile: simorgh/Dockerfile
 
   # Sales bot (aiogram, Bot API long polling).
   sales-bot:

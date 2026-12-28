@@ -117,44 +117,58 @@ def test_upstream_snapshot(product, expected):
     assert digest.hexdigest() == expected
 
 
-@pytest.mark.skipif(not PHP, reason="PHP CLI needed for the product adapter")
-def test_pasargad_rich_callback_and_fallback():
+def test_simorgh_business_files_match_3135b43():
+    root = PRODUCTS / "simorgh/src"
+    for name, digest in {
+        "src/domain.php": "4b27b093630847d4a14e412a53a602c953e07a49b10376f1cc12e8ea538686b4",
+        "src/gateway.php": "a4234863ce72c3ea8af718901c62ec48b6b4e405a3c0febea989f4cd7e0fd99b",
+        "src/pasarguard.php": "295548694bb1f4eaa14691514a0d31484f411221b43b99b9e2c1ab441e77864b",
+        "src/schema.php": "f601e5511a0382ed7ab5d6952e22708c09b557bbd7e745e53c91a49821c21320",
+        "zarinpal.php": "1bc827e23a328045e1bcf0092e164abddda2d6005c800f0b60258ac92c7c7f5d",
+    }.items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.skipif(not PHP, reason="PHP CLI required")
+def test_simorgh_config_and_restart(tmp_path):
+    import json
+    env = dict(os.environ, DOMAIN="store.example.org", URL_PATH=SLUG, BOT_USERNAME="shop_bot",
+               TELEGRAM_BOT_TOKEN="123:offline", TELEGRAM_ADMIN_ID="123456",
+               DB_HOST="db", DB_NAME="db1", DB_USER="user", DB_PASS="local-test")
+    for _ in range(2):
+        subprocess.run([PHP, PRODUCTS / "simorgh/platform/configure.php"], cwd=tmp_path, env=env, check=True)
+        values = json.loads(subprocess.check_output([PHP, "-r", "echo json_encode(require 'config.php');"], cwd=tmp_path))
+        assert values["webapp_url"] == "https://store.example.org/" + SLUG
+        assert values["admin_id"] == 123456
+        assert values["webhook_secret"] == hashlib.sha256(b"123:offline_faoxima_webhook_secret").hexdigest()
+        if _ == 0:
+            secret = values["app_secret"]
+        assert secret == values["app_secret"] and (tmp_path / "installed.lock").exists()
+
+
+@pytest.mark.skipif(not PHP, reason="PHP CLI required")
+def test_simorgh_rich_home():
+    from aiogram.types import InputRichMessage
+
     script = r"""
     require $argv[1];
-    class Telegram {
-        public $error = 0;
-        public function call($method, $args) {
-            if ($this->error === -1) {
-                $this->error = 0;
-                return ['error_code'=>400,'description'=>'CUSTOM_EMOJI_INVALID'];
-            }
-            return ['method'=>$method, 'error_code'=>$this->error, 'body'=>$args];
-        }
-        public function sendMessage($chat, $text, $options) {
-            return ['text'=>$text, 'options'=>$options];
-        }
+    function setting_get($k){return 'inline';}
+    function cfg($k){return 'stub';}
+    function store_name(){return 'Shop';}
+    function get_user($id){return ['balance'=>42];}
+    function money($n){return (string)$n;}
+    function scalar($sql,$args){return 1;}
+    function tg_raw($token,$method,$params){
+        echo $params['rich_message'], PHP_EOL;
+        static $first = true;
+        if ($first){$first=false;return ['error_code'=>400];}
+        return ['ok'=>true];
     }
-    $client = new Telegram();
-    $options = ['reply_markup'=>['inline_keyboard'=>[[['text'=>'Admin', 'callback_data'=>'admin.home']]]]];
-    foreach ([0, 400, 404, 429, -1] as $error) {
-        $client->error = $error;
-        echo json_encode(BotsazRich::send($client, 42, "Home\nOrders: 12", $options)), PHP_EOL;
-    }
+    hosted_home(5,null,'Welcome','{"inline_keyboard":[[{"text":"Buy","callback_data":"buy_panel"}]]}',false);
     """
-    import json
-    result = subprocess.check_output(
-        [PHP, "-r", script, str(PRODUCTS / "pasargad/Rich.php")], text=True
-    )
-    success, bad, unsupported, retry, plain = map(json.loads, result.splitlines())
-    assert success["method"] == retry["method"] == "sendRichMessage"
-    rich = success["body"]["rich_message"]
-    from aiogram.types import InputRichMessage
-    InputRichMessage.model_validate(rich)
-    InputRichMessage.model_validate(plain["body"]["rich_message"])
-    assert rich["blocks"][0]["text"][0]["type"] == "custom_emoji"
-    assert isinstance(plain["body"]["rich_message"]["blocks"][0]["text"], str)
-    assert plain["body"]["rich_message"]["blocks"][1:] == rich["blocks"][1:]
-    assert rich["is_rtl"] and rich["blocks"][1]["type"] == "table"
-    assert rich["blocks"][-1]["buttons"][0]["callback_data"] == "admin.home"
-    assert bad == unsupported
-    assert bad["options"]["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "admin.home"
+    lines = subprocess.check_output([PHP, "-r", script, PRODUCTS / "simorgh/src/src/hosted.php"], text=True)
+    rich, fallback = map(InputRichMessage.model_validate_json, lines.splitlines())
+    assert rich.blocks[0].text[0].type == "custom_emoji"
+    assert isinstance(fallback.blocks[0].text, str)
+    assert rich.blocks[1:] == fallback.blocks[1:]
+    assert rich.blocks[-1].buttons[0].callback_data == "buy_panel"

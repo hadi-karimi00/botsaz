@@ -167,7 +167,7 @@ async def catalog(user: User = Depends(current_user)) -> list:
     require_terms(user)
     async with SessionFactory() as session:
         products = (await session.execute(
-            select(Product).where(Product.is_active.is_(True)).order_by(Product.id)
+            select(Product).where(Product.is_active.is_(True), Product.slug.in_(CATALOG)).order_by(Product.id)
         )).scalars().all()
         out = []
         for p in products:

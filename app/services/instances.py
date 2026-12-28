@@ -12,7 +12,6 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.crypto import decrypt, encrypt, fingerprint
 from app.db.models import AuditLog, Instance, Plan, Product, User
 from app.services import wallet
@@ -50,9 +49,8 @@ async def manage(session, client, instance_id, uid, action, confirmation=""):
         if inst.status == "provisioning" or not inst.bot_username or confirmation.strip().lstrip("@").lower() != inst.bot_username.lower():
             raise InvalidOrder("نام ربات یا وضعیت حذف معتبر نیست.")
         if inst.status != "failed":
-            options = {"sqlite": True} if inst.meta.get("image") == get_settings().pasargad_image else {}
             await client.delete(inst.domain, inst.db_name, inst.db_user, decrypt(inst.db_password_encrypted),
-                                backup=True, **options)
+                                backup=True)
         inst.status = "deleted"
         return inst.status
     allowed = {"stop": "running", "restart": "running", "start": "stopped"}
@@ -130,6 +128,8 @@ async def create_purchase(session: AsyncSession, *, user_id: int, product_id: in
     if not 0 < admin_telegram_id < 2**52:
         raise InvalidOrder("شناسه ادمین معتبر نیست.")
     product = await validate_plan(session, user_id, product_id, plan)
+    if product.slug == "simorgh":
+        admin_telegram_id = user_id
     fp = fingerprint(bot_token)
     # Serialize claims for the same token across different customers.
     await session.execute(select(func.pg_advisory_xact_lock(int(fp[:15], 16))))

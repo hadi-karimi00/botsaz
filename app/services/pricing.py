@@ -31,10 +31,10 @@ CATALOG = {
         "0.9.5",
         "مدیریت سرویس، سفارش و نمایندگی با مینی‌اپ، گزارش مالی و یادآوری انقضا. سازگار با مرزبان، هیدیفای و میکروتیک. نسخهٔ تغییر‌یافته از ربات میرزا (MirzaBot).",
     ),
-    "pasargad": (
-        "پنل‌ساز پاسارگاد",
-        "b0c20e6",
-        "فروش و شارژ پنل نمایندگی PasarGuard API v5، مدیریت سفارش‌ها، کیف پول، تیکت و مینی‌اپ. برای فروش، پنل و کلید API خودتان را از بخش مدیریت تنظیم کنید.",
+    "simorgh": (
+        "پنل‌ساز سیمرغ",
+        "3.4.0",
+        "فروش پنل از موجودی آماده یا اتصال به PasarGuard، خرید از مینی‌اپ، کیف پول، زرین‌پال، کد تخفیف و پشتیبانی. خریدار ربات مالک فروشگاه می‌شود.",
     ),
 }
 
@@ -55,7 +55,7 @@ async def seed_if_empty(session: AsyncSession) -> None:
         product.image = {
             "faoxima": settings.product_image,
             "mirza": settings.mirza_image,
-            "pasargad": settings.pasargad_image,
+            "simorgh": settings.simorgh_image,
         }[slug]
         await session.flush()
         if not new:

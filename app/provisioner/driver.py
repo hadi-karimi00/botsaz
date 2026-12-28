@@ -3,7 +3,7 @@
 Only this service may talk to Docker, and only through docker-socket-proxy
 (DOCKER_HOST env). It provisions one product container per instance with
 per-plan resource limits, an isolated per-instance egress network, and the
-shared MariaDB via customerdata or private SQLite. It never joins `backend`.
+shared MariaDB via customerdata. It never joins `backend`.
 """
 import gzip
 import hashlib
@@ -12,7 +12,6 @@ import os
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -124,9 +123,9 @@ class DockerDriver:
             raise ProvisionError(f"invalid slug {slug!r}")
         from app.core.config import get_settings
         mirza = image == get_settings().mirza_image
-        pasargad = image == get_settings().pasargad_image
-        if pasargad and (delivery_mode != "webhook" or not bot_username):
-            raise ProvisionError("Pasargad requires a verified username and HTTPS webhook")
+        simorgh = image == get_settings().simorgh_image
+        if simorgh and (delivery_mode != "webhook" or not bot_username):
+            raise ProvisionError("Simorgh requires a verified username and HTTPS webhook")
         if mirza and delivery_mode != "webhook":
             raise ProvisionError("Mirza requires a direct HTTPS webhook")
         container_name = f"fx-{slug}"
@@ -134,8 +133,7 @@ class DockerDriver:
         created_container = None
         try:
             stage_cb("creating_db")
-            if not pasargad:
-                self.create_db_and_user(db_name, db_user, db_password, max_connections)
+            self.create_db_and_user(db_name, db_user, db_password, max_connections)
 
             stage_cb("starting_container")
             try:
@@ -158,8 +156,7 @@ class DockerDriver:
                 "DOMAIN": domain or "localhost",
             }
             labels = {"platform.managed": "true", "platform.instance_slug": slug}
-            if pasargad:
-                labels["platform.storage"] = "sqlite"
+            if simorgh:
                 env["BOT_USERNAME"] = bot_username
             if delivery_mode in ("webhook", "tunnel") and domain:
                 ru = slug.replace("-", "_")
@@ -194,15 +191,14 @@ class DockerDriver:
             )
             self._ensure_egress_network(slug)
             self.client.networks.get(egress_net).connect(created_container)
-            if not pasargad:
-                self.client.networks.get(self.customerdata_network).connect(created_container)
+            self.client.networks.get(self.customerdata_network).connect(created_container)
             if delivery_mode in ("webhook", "tunnel"):
                 # Traefik reaches the instance nginx via the edge network.
                 self.client.networks.get(self.edge_network).connect(created_container)
             created_container.start()
 
             stage_cb("waiting_health")
-            health_path = "app/" if mirza or pasargad else "panel/login.php"
+            health_path = "app/" if mirza or simorgh else "panel/login.php"
             deadline = time.time() + 300
             while time.time() < deadline:
                 created_container.reload()
@@ -222,8 +218,8 @@ class DockerDriver:
             warning = None
             if delivery_mode in ("webhook", "tunnel") and domain:
                 stage_cb("checking_webapp")
-                if pasargad:
-                    self.verify_pasargad(domain, slug)
+                if simorgh:
+                    self.verify_simorgh(domain, slug)
                 elif mirza:
                     self.verify_mirza(domain, slug)
                 else:
@@ -242,8 +238,7 @@ class DockerDriver:
                 pass
             self._remove_network_quiet(egress_net)
             try:
-                if not pasargad:
-                    self.drop_db_and_user(db_name, db_user)
+                self.drop_db_and_user(db_name, db_user)
             except Exception:
                 pass
             if isinstance(exc, ProvisionError):
@@ -251,7 +246,7 @@ class DockerDriver:
             raise ProvisionError(str(exc)) from exc
 
     @staticmethod
-    def verify_pasargad(domain: str, slug: str) -> None:
+    def verify_simorgh(domain: str, slug: str) -> None:
         with httpx.Client(base_url=f"https://{domain}/{slug}/", timeout=5) as client:
             for attempt in range(6):
                 try:
@@ -259,20 +254,17 @@ class DockerDriver:
                     if (page.status_code != 200 or page.headers.get("X-Botsaz-Instance") != slug
                             or "telegram-web-app.js" not in page.text):
                         raise ValueError
-                    for name, mime in (("app.js", "javascript"), ("app.css", "text/css")):
-                        path = "webapp.php?asset=" + name
-                        asset = client.get("app/" + path)
-                        if (path not in page.text or asset.status_code != 200 or not asset.content
-                                or mime not in asset.headers.get("content-type", "")):
-                            raise ValueError
-                    api = client.post("app/webapp.php", json={"action": "bootstrap"})
+                    health = client.get("app/api/health")
+                    if health.status_code != 200 or health.json().get("service") != "SimorghBot Mini App":
+                        raise ValueError
+                    api = client.get("app/api/me")
                     if api.status_code == 401 and api.json().get("ok") is False:
                         return
                 except (httpx.HTTPError, ValueError, AttributeError):
                     pass
                 if attempt < 5:
                     time.sleep(3)
-        raise ProvisionError("Pasargad public Mini App check failed")
+        raise ProvisionError("Simorgh public Mini App check failed")
 
     @staticmethod
     def verify_mirza(domain: str, slug: str) -> None:
@@ -458,36 +450,7 @@ class DockerDriver:
             log.error("Backup failed for %s (%s)", slug, type(exc).__name__)
             raise BackupError("database backup failed") from exc
 
-    def _backup_sqlite(self, slug, container):
-        # The container is stopped. Keep WAL, journals and uploads with the database.
-        directory = Path(self.backup_dir)
-        try:
-            if container is None or container.labels.get("platform.instance_slug") != slug:
-                raise BackupError("missing tenant")
-            directory.mkdir(parents=True, exist_ok=True)
-            chunks, _ = container.get_archive("/var/www/pasargad/data")
-            with tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False) as out:
-                partial = Path(out.name)
-                try:
-                    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=3) as archive:
-                        for chunk in chunks:
-                            archive.write(chunk)
-                    out.flush()
-                    os.fsync(out.fileno())
-                    with tarfile.open(partial, "r:gz") as archive:
-                        db = archive.getmember("data/bot.sqlite")
-                        if not db.isfile() or archive.extractfile(db).read(16) != b"SQLite format 3\x00":
-                            raise BackupError("invalid SQLite file")
-                    target = directory / f"{slug}-{time.time_ns()}.tar.gz"
-                    os.replace(partial, target)
-                    return str(target)
-                finally:
-                    partial.unlink(missing_ok=True)
-        except Exception as exc:
-            raise BackupError("SQLite backup failed") from exc
-
-    def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True,
-               sqlite: bool = False) -> dict:
+    def delete(self, slug: str, db_name: str, db_user: str, db_password: str, backup: bool = True) -> dict:
         if not SLUG_RE.fullmatch(slug) or db_name != "botsaz_" + slug.replace("-", "_") or db_user != db_name:
             raise ProvisionError("instance and database do not match")
         try:
@@ -501,12 +464,7 @@ class DockerDriver:
             if running:
                 container.stop(timeout=15)
         try:
-            if container is not None and container.labels.get("platform.storage") == "sqlite":
-                sqlite = True
-            if sqlite:
-                backup_path = self._backup_sqlite(slug, container)
-            else:
-                backup_path = self._backup(slug, db_name, db_user, db_password) if backup else None
+            backup_path = self._backup(slug, db_name, db_user, db_password) if backup else None
         except BackupError:
             if running:
                 container.start()
@@ -514,6 +472,5 @@ class DockerDriver:
         if container is not None:
             container.remove(force=True)
         self._remove_network_quiet(f"fx-{slug}-egress")
-        if not sqlite:
-            self.drop_db_and_user(db_name, db_user)
+        self.drop_db_and_user(db_name, db_user)
         return {"backup_path": backup_path}

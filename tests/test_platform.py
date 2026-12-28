@@ -703,3 +703,141 @@ def test_mirza_healthcheck(monkeypatch):
         httpx.Response(403,json={"status":False})]
     DockerDriver.verify_mirza("shop.example.org",slug)
     assert client.get.call_count==4
+
+
+@pytest.mark.asyncio
+async def test_resource_admin(db, monkeypatch):
+    from app.bot import admin
+    from app.db.models import AuditLog
+
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    inst = await buy(db)
+    before = dict(memory=256, cpu=.5, pids=96)
+    after = dict(memory=384, cpu=.75, pids=96)
+    client = AsyncMock()
+    client.resources.return_value = dict(before, used=80, processes=5, isolated=True)
+    client.increase.return_value = dict(before=before, after=after)
+    monkeypatch.setattr(admin, "ProvisionerClient", lambda: client)
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+        plan = await s.get(Plan, inst.plan_id)
+        assert (plan.mem_limit_mb, plan.cpu_limit, plan.pids_limit) == (256, .5, 96)
+        balance = await wallet.get_balance(s, 1)
+        with pytest.raises(instances.InvalidOrder):
+            await admin.view(s, 2, f"admin:resources:{inst.id}")
+        text, _, _ = await admin.view(s, 1, f"admin:resources:{inst.id}")
+        assert "384 MiB" in text
+        _, _, state = await admin.view(s, 1, f"admin:scale:{inst.id}")
+        with pytest.raises(instances.InvalidOrder):
+            await admin.apply(s, client, 2, state)
+        message = await admin.apply(s, client, 1, state)
+        assert "128 MiB" in message and "0.25" in message
+        client.resources.return_value.update(after)
+        with pytest.raises(instances.InvalidOrder):
+            await admin.apply(s, client, 1, state)
+        client.increase.assert_awaited_once_with(inst.domain, 384)
+        assert await wallet.get_balance(s, 1) == balance
+        assert await s.scalar(select(AuditLog).where(AuditLog.action == "instance.scale"))
+        _, _, state = await admin.view(s, 1, f"admin:ask:autooff:{inst.id}")
+        await admin.apply(s, client, 1, state)
+        assert not (await s.get(Instance, inst.id)).meta["autoscale"]
+
+
+@pytest.mark.asyncio
+async def test_automatic_resources(db, monkeypatch):
+    from app.workers import scaling
+    from app.db.models import AuditLog
+
+    inst = await buy(db)
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+    client = AsyncMock()
+    monkeypatch.setattr(scaling, "client", client)
+    monkeypatch.setattr(scaling, "SessionFactory", db)
+    monkeypatch.setattr(scaling, "history", {})
+    notify = AsyncMock()
+    monkeypatch.setattr(scaling.readiness, "notify", notify)
+    before = dict(memory=256, cpu=.5, pids=96)
+    after = dict(memory=384, cpu=.75, pids=96)
+    client.increase.return_value = dict(before=before, after=after)
+    for i, used in enumerate([210, 230, 20, 220, 229, 220, 220, 220, 220, 220]):
+        client.resources.return_value = dict(before, used=used, processes=3,
+            isolated=True, started="boot", at=i*120, cpu_ns=0)
+        await scaling.resource_tick({})
+        if i < 5:
+            client.increase.assert_not_awaited()
+    client.increase.assert_awaited_once_with(inst.domain, 384)
+    notify.assert_awaited_once()
+    assert "خودکار" in notify.await_args.args[0]
+    async with db.begin() as s:
+        row = await s.get(Instance, inst.id)
+        assert row.meta["resources"] == after
+        event = await s.scalar(select(AuditLog).where(AuditLog.action == "instance.scale"))
+        assert event.meta["before"] == before
+        row.meta = {**row.meta, "autoscale": False}
+    client.resources.reset_mock()
+    await scaling.resource_tick({})
+    client.resources.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_existing_plan_limits(db):
+    async with db() as s:
+        plans = (await s.scalars(select(Plan).order_by(Plan.id))).all()
+        for p in plans[:2]:
+            p.cpu_limit, p.mem_limit_mb, p.pids_limit = 1, 512, 256
+        plans[1].mem_limit_mb = 640
+        await s.commit()
+        await pricing.seed_if_empty(s)
+        assert plans[0].mem_limit_mb == 256
+        assert plans[1].mem_limit_mb == 640
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("memory,cpu,expected", [(768, 1.5, "سقف"), (256, .5, "حافظه")])
+async def test_resource_alert_throttle(db, monkeypatch, memory, cpu, expected):
+    from app.workers import scaling
+
+    inst = await buy(db)
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+    client = AsyncMock()
+    client.increase.return_value = {"blocked": "capacity"}
+    notify = AsyncMock()
+    monkeypatch.setattr(scaling.readiness, "notify", notify)
+    monkeypatch.setattr(scaling, "client", client)
+    monkeypatch.setattr(scaling, "SessionFactory", db)
+    monkeypatch.setattr(scaling, "history", {})
+    for i in range(8):
+        client.resources.return_value = dict(memory=memory, cpu=cpu, used=memory-10,
+            processes=5, isolated=True, started="boot", at=i*120, cpu_ns=0)
+        await scaling.resource_tick({})
+    assert client.increase.await_count == (0 if memory == 768 else 1)
+    notify.assert_awaited_once()
+    assert expected in notify.await_args.args[0]
+    async with db.begin() as s:
+        assert "scaled_at" not in (await s.get(Instance, inst.id)).meta
+
+
+@pytest.mark.asyncio
+async def test_upgrade_stopped_bot_keeps_state(db, monkeypatch):
+    from app.bot import admin
+
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    inst = await buy(db)
+    client = AsyncMock()
+    before = dict(memory=512, cpu=1, pids=256)
+    after = dict(memory=768, cpu=1.5, pids=256)
+    client.resources.return_value = dict(before, stopped=True, used=0, processes=0, isolated=False)
+    client.increase.return_value = dict(before=before, after=after)
+    monkeypatch.setattr(admin, "ProvisionerClient", lambda: client)
+    async with db.begin() as s:
+        await instances.finalize_success(s, inst.id, "container")
+        row = await s.get(Instance, inst.id)
+        row.status = "stopped"
+        await s.flush()
+        _, _, st = await admin.view(s, 1, f"admin:scale:{inst.id}")
+        message = await admin.apply(s, client, 1, st)
+        assert "خاموش" in message and row.status == "stopped"
+        assert row.meta["resources"] == after
+        client.start.assert_not_awaited()

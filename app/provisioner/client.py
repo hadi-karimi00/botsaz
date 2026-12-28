@@ -65,3 +65,9 @@ class ProvisionerClient:
     async def logs(self, slug: str, tail: int = 100) -> str:
         data = await self._req("GET", f"/instances/{slug}/logs", params={"tail": tail})
         return data.get("logs", "")
+
+    async def resources(self, slug: str) -> dict:
+        return await self._req("GET", f"/instances/{slug}/resources", timeout=5)
+
+    async def increase(self, slug: str, memory: int) -> dict:
+        return await self._req("POST", f"/instances/{slug}/resources/{memory}", timeout=10)

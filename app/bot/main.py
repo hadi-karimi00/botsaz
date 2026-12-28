@@ -598,7 +598,9 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             await answer(query, "در حال انجام عملیات…")
             try:
                 async with SessionFactory.begin() as session:
-                    await admin.apply(session, provisioner, uid, st)
+                    notice = await admin.apply(session, provisioner, uid, st)
+                if notice:
+                    await readiness.notify(notice)
                 result = f"انجام شد • {admin.LABEL[st['action']]}"
             except wallet_svc.InsufficientFunds:
                 result = "موجودی کاربر کافی نیست."
@@ -606,7 +608,10 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
                 result = str(exc)
             except ProvisionerError as exc:
                 result = str(exc) if st["action"] == "delete" else "سرویس مدیریت پاسخ موفق نداد. وضعیت ربات را بررسی کن."
-            await safe_edit(msg, result, kb.render_back_only(TEXTS, "admin:stats"))
+                if st["action"] == "scale":
+                    result = "ارتقا تأیید نشد. منابع را دوباره بررسی کن. اگر سرور تغییر زنده را پشتیبانی نمی‌کند، ربات را در زمان مناسب خاموش کن و دوباره ارتقا بده."
+            back = f"admin:bot:{st['target']}" if st["action"] in ("scale", "autoon", "autooff") else "admin:stats"
+            await safe_edit(msg, result, kb.render_back_only(TEXTS, back))
             return
 
         elif data.startswith("admin:"):

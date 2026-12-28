@@ -1,12 +1,11 @@
 """Seed + lookup for product/plans/node/settings. Prices live in DB (spec §6/§7);
 these seeds are the spec's example numbers, editable via DB/admin later."""
 
-from decimal import Decimal
-
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.resources import BASE_CPU, BASE_MEMORY, BASE_PIDS
 from app.db.models import Node, Plan, Product, Setting
 
 DEFAULT_SETTINGS = {
@@ -51,17 +50,24 @@ async def seed_if_empty(session: AsyncSession) -> None:
         )
         await session.flush()
         if not new:
+            # Only replace the previous factory defaults for future purchases.
+            await session.execute(
+                update(Plan)
+                .where(
+                    Plan.product_id == product.id,
+                    Plan.cpu_limit == 1,
+                    Plan.mem_limit_mb == 512,
+                    Plan.pids_limit == 256,
+                )
+                .values(
+                    cpu_limit=BASE_CPU, mem_limit_mb=BASE_MEMORY, pids_limit=BASE_PIDS
+                )
+            )
             continue
-        limits = dict(
-            product_id=product.id,
-            cpu_limit=Decimal("1"),
-            mem_limit_mb=512,
-            pids_limit=256,
-        )
         for i, (months, price) in enumerate(MONTHLY):
             session.add(
                 Plan(
-                    **limits,
+                    product_id=product.id,
                     kind="monthly",
                     months=months,
                     price_toman=price,
@@ -70,14 +76,16 @@ async def seed_if_empty(session: AsyncSession) -> None:
             )
         session.add(
             Plan(
-                **limits,
+                product_id=product.id,
                 kind="hourly",
                 hourly_price_toman=300,
                 min_balance_hours=48,
                 sort_order=10,
             )
         )
-        session.add(Plan(**limits, kind="trial", trial_hours=6, sort_order=20))
+        session.add(
+            Plan(product_id=product.id, kind="trial", trial_hours=6, sort_order=20)
+        )
 
     if (
         await session.execute(select(Node).where(Node.name == "local"))

@@ -10,6 +10,8 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.core.resources import BASE_CPU, BASE_MEMORY, BASE_PIDS
+from app.provisioner import resources
 from app.provisioner.driver import BackupError, DockerDriver
 
 settings = get_settings()
@@ -38,9 +40,9 @@ def require_key(x_api_key: str = Header(default="")) -> None:
 
 
 class Limits(BaseModel):
-    cpu: float = 1.0
-    mem_mb: int = 512
-    pids: int = 256
+    cpu: float = BASE_CPU
+    mem_mb: int = BASE_MEMORY
+    pids: int = BASE_PIDS
 
 
 class ProvisionRequest(BaseModel):
@@ -207,3 +209,19 @@ def delete(slug: str, req: DeleteRequest) -> dict:
         raise HTTPException(502, "backup_failed") from exc
     except Exception as exc:
         raise HTTPException(502, "delete_failed") from exc
+
+
+@app.get("/instances/{slug}/resources", dependencies=[Depends(require_key)])
+def resource_usage(slug: str) -> dict:
+    try:
+        return resources.sample(driver, slug)
+    except Exception as exc:
+        raise HTTPException(502, "resource_read_failed") from exc
+
+
+@app.post("/instances/{slug}/resources/{memory}", dependencies=[Depends(require_key)])
+def raise_resources(slug: str, memory: int) -> dict:
+    try:
+        return resources.increase(driver, slug, memory)
+    except Exception as exc:
+        raise HTTPException(502, "resource_update_failed") from exc

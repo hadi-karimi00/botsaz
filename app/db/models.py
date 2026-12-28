@@ -17,6 +17,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from app.core.resources import BASE_CPU, BASE_MEMORY, BASE_PIDS
+
 
 class Base(DeclarativeBase):
     pass
@@ -67,9 +69,9 @@ class Plan(Base):
     price_toman: Mapped[object | None] = mapped_column(Numeric(18, 8))       # monthly/trial price (monthly kind)
     hourly_price_toman: Mapped[object | None] = mapped_column(Numeric(18, 8))  # hourly kind
     min_balance_hours: Mapped[int] = mapped_column(Integer, default=48, nullable=False)
-    cpu_limit: Mapped[object] = mapped_column(Numeric(6, 2), nullable=False, default=1)  # cores
-    mem_limit_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=512)
-    pids_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=256)
+    cpu_limit: Mapped[object] = mapped_column(Numeric(6, 2), nullable=False, default=BASE_CPU)  # cores
+    mem_limit_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=BASE_MEMORY)
+    pids_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=BASE_PIDS)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

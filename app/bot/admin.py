@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from app.bot.keyboards import btn_blue as button
 from app.bot.keyboards import btn_red, markup
 from app.core.config import get_settings
+from app.core.resources import AUTO_MAX, next_tier
 from app.db.models import (
     AuditLog,
     Instance,
@@ -19,11 +20,15 @@ from app.db.models import (
     Transaction,
     User,
 )
-from app.services import instances, wallet
+from app.provisioner.client import ProvisionerClient, ProvisionerError
+from app.services import instances, scaling, wallet
 from app.services.pricing import get_setting
 
 PAGE = 8
 LABEL = {
+    "scale": "ارتقای منابع بدون تغییر قیمت",
+    "autoon": "فعال کردن ارتقای خودکار",
+    "autooff": "خاموش کردن ارتقای خودکار",
     "ban": "مسدود کردن حساب",
     "unban": "رفع مسدودی",
     "wallet": "اصلاح موجودی تومانی",
@@ -257,6 +262,39 @@ async def view(s, uid, data):
         return screen("\n".join(lines), rows)
 
     target = int(args[-1])
+    if kind in ("resources", "scale"):
+        inst = await load(s, Instance, target)
+        if inst.status not in ("running", "stopped"):
+            raise instances.InvalidOrder("فقط ربات فعال یا خاموش قابل ارتقاست.")
+        try:
+            info = await ProvisionerClient().resources(inst.domain)
+        except ProvisionerError:
+            raise instances.InvalidOrder(
+                "دریافت منابع از سرویس نصب ممکن نشد."
+            ) from None
+        tier = next_tier(info)
+        back = f"admin:bot:{target}"
+        text = f"منابع @{inst.bot_username} • #{target} • مالک {inst.user_id}\nفعلی: {scaling.describe(info)}"
+        if info.get("stopped"):
+            text += "\nربات خاموش است و پس از ارتقا خاموش می‌ماند."
+        elif info["isolated"]:
+            text += f"\nحافظه مصرفی: {info['used']} MiB • پردازش‌ها: {info['processes']} از {info['pids']}"
+        else:
+            text += "\n⚠️ آمار حافظهٔ مستقل در دسترس نیست. پایش خودکار متوقف است."
+        rows = []
+        if tier:
+            text += f"\nسطح بعد: {tier[0]} MiB • {tier[1]:g} CPU"
+            if kind == "scale":
+                return confirmation("scale", target, text, tier[0], back)
+            rows.append([button(LABEL["scale"], f"admin:scale:{target}")])
+        else:
+            text += "\nارتقای بیشتری برای این سطح تعریف نشده است."
+        auto = inst.meta.get("autoscale", True)
+        action = "autooff" if auto else "autoon"
+        text += f"\nارتقای خودکار: {'روشن' if auto else 'خاموش'} • سقف {AUTO_MAX} MiB"
+        rows.append([button(LABEL[action], f"admin:ask:{action}:{target}")])
+        rows.append([button("به‌روزرسانی مصرف", f"admin:resources:{target}")])
+        return screen(text, rows, back)
     if kind == "plan":
         plan = await load(s, Plan, target)
         action = "disable" if plan.is_active else "enable"
@@ -319,6 +357,8 @@ async def view(s, uid, data):
             f"پلن: {plan_label(await load(s, Plan, inst.plan_id))}\nمسیر: /{inst.domain}"
         )
         rows = [[button("مالک ربات", f"admin:user:{inst.user_id}")]]
+        if inst.status in ("running", "stopped"):
+            rows.append([button("مصرف و ارتقای منابع", f"admin:resources:{target}")])
         actions = {"running": ["stop", "restart"], "stopped": ["start"]}.get(
             inst.status, []
         )
@@ -335,7 +375,7 @@ async def view(s, uid, data):
             rows.append([style(LABEL[action], f"admin:ask:{action}:{target}")])
         return screen(text, rows, "admin:bots")
 
-    if kind != "ask" or args[0] not in LABEL:
+    if kind != "ask" or args[0] not in LABEL or args[0] == "scale":
         raise instances.InvalidOrder("درخواست نامعتبر است.")
     action = args[0]
     back = "admin:settings"
@@ -470,7 +510,14 @@ async def apply(s, client, uid, state):
         await s.merge(Setting(key=SETTINGS[action], value=value))
     else:
         inst = await load(s, Instance, target, True)
-        if action == "extend":
+        if action == "scale":
+            if inst.status not in ("running", "stopped"):
+                raise instances.InvalidOrder("فقط ربات فعال یا خاموش قابل ارتقاست.")
+            info = await client.resources(inst.domain)
+            return await scaling.upgrade(s, client, inst, info, value, actor=uid)
+        if action in ("autoon", "autooff"):
+            inst.meta = {**inst.meta, "autoscale": action == "autoon"}
+        elif action == "extend":
             if inst.billing_mode != "monthly" or inst.status not in (
                 "running",
                 "stopped",

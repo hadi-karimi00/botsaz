@@ -22,6 +22,7 @@ from app.provisioner.client import ProvisionerClient, ProvisionerError
 from app.services import provisioning
 from app.services import wallet as wallet_svc
 from app.services.pricing import get_setting
+from app.workers.scaling import resource_tick
 
 S = get_settings()
 provisioner = ProvisionerClient()
@@ -146,7 +147,11 @@ async def billing_tick(ctx) -> None:
 
 class WorkerSettings:
     functions = [billing_tick]
-    cron_jobs = [cron(campaign_tick, second=set(range(0,60,10))), cron(billing_tick, minute=set(range(60)), second=0, run_at_startup=True)]
+    cron_jobs = [
+        cron(resource_tick, minute=set(range(0, 60, 2)), second=25),
+        cron(campaign_tick, second=set(range(0, 60, 10))),
+        cron(billing_tick, minute=set(range(60)), second=0, run_at_startup=True),
+    ]
     redis_settings = RedisSettings(
         host=S.redis_host, port=S.redis_port,
         password=S.redis_password or None, database=0,

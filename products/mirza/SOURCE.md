@@ -17,3 +17,7 @@ The seller lists the adaptation as «سرویس‌یار». Send /about for attr
 /app in private chat after registration to launch the Mini App. The [adapter](platform/miniapp.php)
 sets the router base to the instance path. The [upgrade helper](repair.sh) patches
 existing managed containers of this release without starting stopped instances.
+
+The runtime adapter also scopes web-panel cookies, keyboard requests and API
+documentation to the instance, adapts agent webhook paths and preserves retries
+on failed low-balance alerts. See the [product verification report](../../docs/product-audit-fa.md).

@@ -42,3 +42,7 @@ We sell a hosted service, not the Faoxima source. The corresponding source
 of the exact build above is available at the upstream URL and, on customer
 request, from us. The license text ships inside the image at
 `/var/www/faoxima/LICENSE`.
+
+[compat.sh](platform/compat.sh) applies [targeted substitutions](platform/compat.sed)
+at startup to handle missing registration dates, mixed report collations and the
+working directory of reseller bots. The vendored source remains unchanged.

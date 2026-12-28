@@ -34,6 +34,7 @@ RUN apt-get -o Acquire::Retries=3 update \
 COPY src/ /var/www/faoxima/
 COPY platform/nginx.conf /usr/local/share/platform-nginx.conf
 COPY platform/storage.js /var/www/faoxima/app/js/platform-storage.js
+COPY platform/compat.sed platform/compat.sh /usr/local/bin/
 COPY platform/php-pool.conf /usr/local/etc/php-fpm.d/zz-platform.conf
 COPY platform/php-faoxima.ini /usr/local/etc/php/conf.d/faoxima.ini
 COPY platform/supervisord.conf /etc/supervisor/supervisord.conf

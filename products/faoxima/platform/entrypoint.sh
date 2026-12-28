@@ -13,6 +13,7 @@ set -eu
 
 APP_DIR="/var/www/faoxima"
 cd "$APP_DIR"
+sh /usr/local/bin/compat.sh
 export FAOXIMA_DOCKER_ENV=1
 export URL_PATH="${URL_PATH:-faoxima}"
 

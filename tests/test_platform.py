@@ -4,6 +4,7 @@ import asyncio
 from contextlib import nullcontext as MockContext
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -595,13 +596,15 @@ async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
     async with db.begin() as s:
         user = await s.get(User, 1)
         catalog = await api.catalog(user)
-        assert [p["version"] for p in catalog] == ["1.4.1", "0.9.5"]
+        upstream = Path(__file__).resolve().parents[1] / "products/faoxima/src/version"
+        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5"]
         assert (await api.me(user))["preset"] == 199000
         for item in catalog:
             assert Decimal(item["plans"][0]["price_toman"]) == 199000
             card = rich.card(main.TEXTS["product_card"].format(title=item["title_fa"], desc=item["desc_fa"],
                 version=item["version"], monthly_from=199000, hourly_rate=300, trial_hours=6))
             assert any(b.type=="table" for b in card.blocks)
+            assert item["version"] in card.model_dump_json()
         plan = await s.get(Plan, catalog[1]["plans"][0]["id"])
         inst = await instances.create_purchase(s, user_id=1, product_id=plan.product_id, plan=plan,
             bot_token="fake2", admin_telegram_id=1, bot_username="shop_bot", idempotency_key="order2")

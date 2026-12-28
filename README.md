@@ -6,8 +6,10 @@
 
 | محصول فروشگاه | نسخهٔ مبنا | کد و مجوز |
 |---|---|---|
-| فاکسیما | [Faoxima 1.4.1](https://github.com/Mmd-Amir/Faoxima/tree/0112fa681ae652a00e27a4e124f13f0c04b5849e) | [تغییرات میزبانی](products/faoxima/SOURCE.md) · [GPL-3.0](products/faoxima/src/LICENSE) |
+| فاکسیما | [Faoxima 1.4.0](https://github.com/Mmd-Amir/Faoxima/tree/0112fa681ae652a00e27a4e124f13f0c04b5849e) | [تغییرات میزبانی](products/faoxima/SOURCE.md) · [GPL-3.0](products/faoxima/src/LICENSE) |
 | سرویس‌یار | نسخهٔ میزبانی‌شده بر پایهٔ [MirzaBot 0.9.5](https://github.com/mahdiMGF2/mirzabot/tree/212cad39205fd8fb5e2635b0f2e31b3a9de79f59) | [تغییرات میزبانی](products/mirza/SOURCE.md) · [AGPL-3.0](products/mirza/src/LICENSE) · [حقوق پدیدآورندگان](products/mirza/src/NOTICE) |
+
+نسخهٔ نمایشی فاکسیما در چت و مینی‌اپ از [فایل version](products/faoxima/src/version) خوانده می‌شود. در کامیت `0112fa6` این فایل مقدار `1.4.0` دارد و تگ انتشار گیت‌هاب `v1.4.1` است. نام ایمیج Docker بر اساس تگ و شناسهٔ کامیت تعیین شده است.
 
 <a id="install"></a>
 

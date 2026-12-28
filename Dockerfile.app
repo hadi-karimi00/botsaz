@@ -11,6 +11,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY products/faoxima/src/version ./products/faoxima/src/version
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini .

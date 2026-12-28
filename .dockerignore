@@ -2,6 +2,7 @@
 research
 .opencode
 products
+!products/faoxima/src/version
 docs
 .tmp
 .env

@@ -1,6 +1,8 @@
 """Seed + lookup for product/plans/node/settings. Prices live in DB (spec §6/§7);
 these seeds are the spec's example numbers, editable via DB/admin later."""
 
+from pathlib import Path
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +23,7 @@ MONTHLY = [(1, 199000), (3, 567000), (6, 1075000), (12, 1990000)]
 CATALOG = {
     "faoxima": (
         "فاکسیما",
-        "1.4.1",
+        (Path(__file__).resolve().parents[2] / "products/faoxima/src/version").read_text().strip(),
         "فروش و تمدید اشتراک با مینی‌اپ فارسی، پنل مدیریت و گزارش فروش. مناسب پنل‌های مرزبان، 3x-ui و Remnawave.",
     ),
     "mirza": (

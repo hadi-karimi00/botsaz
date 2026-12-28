@@ -3,8 +3,8 @@
 - Upstream: https://github.com/Mmd-Amir/Faoxima (GPL-3.0, see `src/LICENSE`)
 - Pinned version: tag `v1.4.1` == commit
   `0112fa681ae652a00e27a4e124f13f0c04b5849e`.
-  The `version` file inside the repo still says `1.4.0` (upstream oversight);
-  the pin is by commit hash, not by that file.
+  The seller chat and Mini App display `1.4.0` from [src/version](src/version).
+  The Docker image tag tracks the upstream release tag and commit.
 - Image tag: `botsaz/faoxima:1.4.1-0112fa6` (never `latest` in production).
 
 ## What is vendored

@@ -9,6 +9,8 @@ patch_file() {
         php -l "$1" >/dev/null
     fi
 }
+patch_file src/Api/Handlers/UserInfoHandler.php "!empty(\$user['register'])"
+patch_file src/Admin/Web/Pages/ReportsRequestHelpers.php 'a.id_admin = u.id'
 for file in vpnbot/*/index.php; do
     patch_file "$file" '$Pathfiles = rtrim'
 done

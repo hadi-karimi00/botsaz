@@ -71,8 +71,21 @@ def test_faoxima_tenant(tmp_path):
     report = "src/Admin/Web/Pages/ReportsRequestHelpers.php"
     stage(product, tmp_path, [account, report, "vpnbot/Default/index.php"])
     run_twice(["sh", str(product / "platform/compat.sh")], tmp_path)
-    for path in (account, report):
-        assert (tmp_path / path).read_bytes() == (product / "src" / path).read_bytes()
+    handler = (tmp_path / account).read_text()
+    join_date = next(line for line in handler.splitlines() if "$userJoin =" in line)
+    # Exercise the actual expression without loading the Telegram or database clients.
+    php = """
+    function jdate($format, $time) { return "valid:$time"; }
+    foreach ([[], ["register"=>null], ["register"=>"none"], ["register"=>0],
+              ["register"=>-1], ["register"=>"1e4"], ["register"=>"1700000000"]] as $user) {
+    """ + join_date + """
+        echo $userJoin, PHP_EOL;
+    }"""
+    dates = subprocess.check_output([PHP, "-r", php], text=True)
+    assert dates.splitlines() == ["-"] * 6 + ["valid:1700000000"]
+    queries = (tmp_path / report).read_text()
+    assert queries.count("a.id_admin = BINARY u.id ") == 2
+    assert "a.id_admin = u.id" not in queries
     agent = (tmp_path / "vpnbot/Default/index.php").read_text()
     assert "dirname(__DIR__, 2) . '/'" in agent
     assert agent.index("chdir(__DIR__)") < agent.index("require_once 'botapi.php'")

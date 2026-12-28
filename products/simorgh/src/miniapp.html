@@ -279,7 +279,7 @@ async function api(path, opt){
 }
 
 var STATUS = {completed:["تکمیل شد","ok"],waiting_receipt:["منتظر رسید","warn"],waiting_admin:["در انتظار تأیید","warn"],
-  waiting_panel_details:["در حال آماده‌سازی","info"],rejected:["رد شد","bad"],cancelled:["لغو شد","mute"],
+  waiting_panel_details:["منتظر تأیید مالک","info"],pg_creating:["در حال ساخت","info"],pg_error:["نیازمند بررسی مالک","info"],rejected:["رد شد","bad"],cancelled:["لغو شد","mute"],
   approved:["تأیید شد","ok"],waiting:["منتظر پرداخت","warn"],active:["فعال","ok"],expired:["منقضی","bad"],
   inactive:["غیرفعال","mute"],suspended:["متوقف","warn"],paid:["پرداخت شد","ok"]};
 function tag(k){ var s=STATUS[k]||[k,"mute"]; return '<span class="tag '+s[1]+'">'+esc(s[0])+'</span>'; }
@@ -427,7 +427,8 @@ function openBuy(id){
 function renderBuySheet(p, info){
   var price = info ? Number(info.price) : Number(p.price);
   var bal = Number((S.me||{}).balance||0), enough = bal >= price;
-  sheet('<h3>'+esc(p.name)+'</h3><div class="sub">تأیید خرید پلن</div>'+
+  sheet('<h3>'+esc(p.name)+'</h3><div class="sub">ساخت و تحویل با تأیید مالک فروشگاه</div>'+
+    '<div class="sub">'+fa(p.pg_days)+' روز · '+fa(p.pg_data_gb)+' گیگابایت · '+fa(p.pg_max_users)+' کاربر</div>'+
     '<div class="kvs">'+
       '<div class="kv"><span>قیمت پلن</span><b>'+money(p.price)+'</b></div>'+
       (info ? '<div class="kv"><span>تخفیف ('+fa(info.percent)+'٪)</span><b>'+money(info.discount)+'</b></div>' : '')+
@@ -541,6 +542,13 @@ function openPanel(id){
   sheet('<h3>'+esc(p.title||"پنل")+'</h3><div class="sub">'+tag(p.status)+' '+esc(p.created_at||"")+'</div>'+
     '<div class="kvs">'+body+'</div>'+
     '<button class="btn" id="cpPanel">کپی اطلاعات</button>');
+  var login = rows.find(function(r){return r.k==="لینک ورود" && /^https:\/\//.test(r.v);});
+  if(login){
+    var entry = document.createElement("a");
+    entry.className="btn"; entry.href=login.v; entry.rel="noopener noreferrer"; entry.target="_blank";
+    entry.textContent="ورود به پاسارگارد";
+    $("#cpPanel").before(entry);
+  }
   $("#cpPanel").onclick = function(){ copy(p.details||""); };
 }
 
@@ -577,7 +585,11 @@ function copy(text){
 async function requestTest(){
   try{
     var r = await api("test", {method:"POST", json:true, body:"{}"});
-    haptic(true); toast(r.message || "درخواست ثبت شد");
+    haptic(true);
+    sheet('<h3>اشتراک تست پاسارگارد</h3><p class="sub">'+esc(r.message)+'</p>'+
+      '<div class="kv" dir="ltr" style="overflow-wrap:anywhere">'+esc(r.url)+'</div>'+
+      '<button id="copyTrial" class="btn">کپی لینک اشتراک</button>');
+    $("#copyTrial").onclick = function(){ copy(r.url); };
   }catch(e){ haptic(false); toast(e.message); }
 }
 

@@ -105,11 +105,11 @@ def test_mirza_php_routes():
 
 @pytest.mark.parametrize(("product", "expected"), [
     ("faoxima", "82e1ec0ed7139da3a0e694faa4e0881b95ceb80bc48e9c7aeba9fc331b3e7cd0"),
-    ("simorgh", "629115d4122e9dd2bbfaebd3dcdf8ce4ff238e1fbf4973bfc839ef86055348ea"),
+    ("simorgh", "305b4eba5980b632d4649a6f9eb06ea62484ae729d8d1dd5a6640095f01a286e"),
     ("mirza", "34f5ee74393d6f7062f51482775481535544465c1f23203ca447faf7be7d7e63"),
 ])
-def test_upstream_snapshot(product, expected):
-    """Pinned trees compared with upstream commits documented in each SOURCE.md."""
+def test_product_snapshot(product, expected):
+    """Pinned shipped trees, including the custom Simorgh storefront."""
     root = PRODUCTS / product / "src"
     digest = hashlib.sha256()
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
@@ -118,12 +118,10 @@ def test_upstream_snapshot(product, expected):
     assert digest.hexdigest() == expected
 
 
-def test_simorgh_business_files_match_3135b43():
+def test_simorgh_gateway_and_schema_match_3135b43():
     root = PRODUCTS / "simorgh/src"
     for name, digest in {
-        "src/domain.php": "4b27b093630847d4a14e412a53a602c953e07a49b10376f1cc12e8ea538686b4",
         "src/gateway.php": "a4234863ce72c3ea8af718901c62ec48b6b4e405a3c0febea989f4cd7e0fd99b",
-        "src/pasarguard.php": "295548694bb1f4eaa14691514a0d31484f411221b43b99b9e2c1ab441e77864b",
         "src/schema.php": "f601e5511a0382ed7ab5d6952e22708c09b557bbd7e745e53c91a49821c21320",
         "zarinpal.php": "1bc827e23a328045e1bcf0092e164abddda2d6005c800f0b60258ac92c7c7f5d",
     }.items():
@@ -180,3 +178,14 @@ def test_simorgh_existing_webhook_repair(tmp_path, foreign):
     assert json.loads(hook[1]["allowed_updates"]) == ["message", "callback_query"]
     assert hook[1]["drop_pending_updates"] == "false"
     assert json.loads(menu[1]["menu_button"])["web_app"]["url"] == base + "/miniapp.php"
+
+
+@pytest.mark.skipif(not PHP or not os.getenv("SIMORGH_TEST_CONFIG"), reason="Needs disposable local sim_pg_test database")
+def test_simorgh_pasar_guard_flow(tmp_path):
+    """SIMORGH_TEST_CONFIG must point to a local test config with dummy credentials."""
+    shutil.copytree(PRODUCTS / "simorgh/src", tmp_path, dirs_exist_ok=True)
+    shutil.copyfile(os.environ["SIMORGH_TEST_CONFIG"], tmp_path / "config.php")
+    for filename, function in (("telegram", "tg_raw"), ("pasarguard", "pg_http")):
+        module = tmp_path / "src" / f"{filename}.php"
+        module.write_text(module.read_text().replace(f"function {function}(", f"function unused_{function}("))
+    subprocess.run([PHP, Path(__file__).with_name("simorgh_flow.php")], cwd=tmp_path, check=True)

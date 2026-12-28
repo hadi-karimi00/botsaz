@@ -31,9 +31,6 @@ if (!in_array($info['url'] ?? null, ['', $base.'/index.php', $hook], true)) {
     file_put_contents('php://stderr', "Webhook belongs to another deployment. Skipping.\n");
     exit(1);
 }
-if (getenv('RESTORE_DEFAULT_MENU') === '1' && setting_get('menu_style') === 'inline') {
-    setting_set('menu_style', 'keyboard');
-}
 $updates = ['message','callback_query'];
 telegram('setWebhook', [
     'url'=>$hook, 'secret_token'=>cfg('webhook_secret'),

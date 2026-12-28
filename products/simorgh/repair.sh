@@ -8,7 +8,6 @@ for id in $ids; do
     info=$(docker inspect -f '{{.Name}} {{.Config.Image}} {{index .Config.Labels "platform.instance_slug"}} {{.State.Status}}' "$id")
     read -r name image slug status <<< "$info"
     [[ $image == botsaz/simorgh:3.4.0 && $slug =~ ^u-[a-f0-9]{20}$ && $name == "/fx-$slug" ]] || continue
-    changed=0
     pending=()
     destinations=()
     while read -r previous file; do
@@ -20,14 +19,13 @@ for id in $ids; do
         digest=$(docker cp "$id:$remote" - | tar -xOf - | sha256sum)
         current=$(sha256sum "$file")
         [[ ${digest%% *} != "${current%% *}" ]] || continue
-        if [[ ${digest%% *} != "$previous" ]]; then
+        if [[ ",$previous," != *",${digest%% *},"* ]]; then
             echo "Skipping customized $name $remote" >&2
             failed=1
             continue 2
         fi
         pending+=("$file")
         destinations+=("$remote")
-        changed=1
     done < previous.sha256
     # Stream mode 0644 even when upgrade.sh uses a restrictive umask.
     for i in "${!pending[@]}"; do
@@ -40,7 +38,7 @@ for id in $ids; do
         continue
     fi
     echo "Checking $name"
-    if ! docker exec -i --user www-data -w /var/www/simorgh -e RESTORE_DEFAULT_MENU="$changed" "$id" php < repair.php; then
+    if ! docker exec -i --user www-data -w /var/www/simorgh "$id" php < repair.php; then
         failed=1
     fi
 done

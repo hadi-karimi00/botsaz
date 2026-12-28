@@ -64,6 +64,7 @@ function miniapi_dispatch(string $route, string $method): void
         $tgUser = verify_init_data((string) ($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] ?? ''));
     }
     $uid = (int) $tgUser['id'];
+    if (is_blocked($uid)) json_out(['error'=>'دسترسی مسدود است.'],403);
     upsert_user($uid, (string) ($tgUser['username'] ?? ''), (string) ($tgUser['first_name'] ?? ''));
     if (!is_member($uid)) {
         json_out(['ok' => false, 'error' => 'برای استفاده از مینی‌اپ ابتدا در کانال‌های اجباری عضو شوید.'], 403);
@@ -73,7 +74,7 @@ function miniapi_dispatch(string $route, string $method): void
     if ($route === 'me' && $method === 'GET') {
         json_out([
             'store_name' => store_name(),
-            'test_enabled' => test_enabled(),
+            'test_enabled' => pg_trial_ready(),
             'online_enabled' => zarinpal_ready(),
             'user_id' => $uid,
             'username' => (string) $user['username'],
@@ -94,7 +95,12 @@ function miniapi_dispatch(string $route, string $method): void
     }
 
     if ($route === 'panels' && $method === 'GET') {
-        json_out(['panels' => rows('SELECT id, title, details, status, created_at FROM panels WHERE user_id = ? ORDER BY id DESC', [$uid])]);
+        $panels = rows('SELECT id, title, details, status, created_at, order_id, user_id FROM panels WHERE user_id = ? ORDER BY id DESC', [$uid]);
+        foreach ($panels as &$panel) {
+            $panel['details'] = pg_panel_details($panel);
+            unset($panel['order_id'],$panel['user_id']);
+        }
+        json_out(['panels'=>$panels]);
     }
 
     if ($route === 'orders' && $method === 'GET') {
@@ -104,7 +110,7 @@ function miniapi_dispatch(string $route, string $method): void
     if ($route === 'products' && $method === 'GET') {
         $plans = array_map(static fn(array $p): array => ['months' => (int) $p['months'],
             'label' => plan_title((int) $p['months'])], plan_durations(true));
-        json_out(['products' => rows('SELECT id, plan, name, price, panel_limit FROM products ORDER BY plan, id'),
+        json_out(['products' => rows('SELECT id, plan, name, price, panel_limit, pg_days, pg_data_gb, pg_max_users FROM products WHERE pg_enabled=1 ORDER BY plan, id'),
             'plans' => $plans]);
     }
 
@@ -119,7 +125,7 @@ function miniapi_dispatch(string $route, string $method): void
     if ($route === 'test' && $method === 'POST') {
         $r = create_test_request($uid);
         json_out($r['ok']
-            ? ['ok' => true, 'message' => 'درخواست تست ثبت شد و برای مدیریت ارسال شد.']
+            ? $r
             : ['ok' => false, 'error' => $r['error']], $r['ok'] ? 200 : 400);
     }
 
@@ -199,7 +205,7 @@ function miniapi_dispatch(string $route, string $method): void
         $code = trim((string) (miniapi_body()['discount_code'] ?? ''));
         $r = buy_with_wallet($uid, $productId, $code !== '' ? $code : null);
         json_out($r['ok']
-            ? ['ok' => true, 'order_id' => $r['order_id'], 'message' => 'خرید ثبت شد و در حال آماده‌سازی پنل شماست.']
+            ? ['ok' => true, 'order_id' => $r['order_id'], 'message' => 'سفارش ثبت شد و در انتظار تأیید مالک است.']
             : ['ok' => false, 'error' => $r['error']], $r['ok'] ? 200 : 400);
     }
 

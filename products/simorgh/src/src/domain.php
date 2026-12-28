@@ -337,7 +337,7 @@ function current_discount(int $uid): ?string
 function buy_with_wallet(int $uid, int $productId, ?string $code = null): array
 {
     $product = product_by_id($productId);
-    if ($product === null) {
+    if (!pg_sellable($product)) {
         return ['ok' => false, 'error' => 'این پلن در حال حاضر موجود نیست.'];
     }
     $discount = null;
@@ -371,10 +371,6 @@ function buy_with_wallet(int $uid, int $productId, ?string $code = null): array
     $pdo->commit();
 
     $product['price'] = $price;
-    $stock = reserve_stock((int) $product['id'], $uid, $orderId);
-    if ($stock !== null && deliver_stock_order($orderId, $stock)) {
-        return ['ok' => true, 'order_id' => $orderId, 'product' => $product, 'amount' => $price, 'delivered' => true];
-    }
     notify_order_to_admins($orderId, $uid, $product, 'خرید از کیف پول');
     return ['ok' => true, 'order_id' => $orderId, 'product' => $product, 'amount' => $price, 'delivered' => false];
 }
@@ -383,7 +379,7 @@ function buy_with_wallet(int $uid, int $productId, ?string $code = null): array
 function create_card_order(int $uid, int $productId, ?string $code = null): ?string
 {
     $product = product_by_id($productId);
-    if ($product === null) {
+    if (!pg_sellable($product)) {
         return null;
     }
     $discount = null;
@@ -432,83 +428,43 @@ function notify_order_to_admins(string $orderId, int $uid, array $product, strin
         'محصول: ' . h($product['name'] ?? '') . "\n" .
         'مبلغ: ' . money($product['price'] ?? 0) . ' تومان';
     $markup = kb([[
-        btn('ارسال اطلاعات پنل', 'order_reply_' . $orderId, 'success'),
+        btn('تأیید و ساخت نمایندگی', 'order_reply_' . $orderId, 'success'),
         btn('رد', 'order_reject_' . $orderId, 'danger'),
     ], [admin_user_button($uid)]]);
-    foreach (admin_ids() as $aid) {
-        if ($photoId !== null) {
-            send_photo((int) $aid, $photoId, $text, $markup);
-        } else {
-            send_text((int) $aid, $text, $markup);
-        }
+    $owner = (int) cfg('admin_id');
+    if ($photoId !== null) {
+        send_photo($owner, $photoId, $text, $markup);
+    } else {
+        send_text($owner, $text, $markup);
     }
     send_report($photoId !== null ? 'finance' : 'purchases', $text, $photoId);
 }
 
-/** تکمیل سفارش با اطلاعات پنل (توسط مدیر). */
-function complete_order(string $orderId, int $adminChat, int $adminMsgId, string $details, ?string $receipt = null): bool
-{
-    $pdo = db();
-    try {
-        $pdo->beginTransaction();
-        $order = one('SELECT * FROM orders WHERE id = ? FOR UPDATE', [$orderId]);
-        if ($order === null) {
-            $pdo->rollBack();
-            return false;
-        }
-
-        $st = q(
-            "UPDATE orders SET status = 'completed', panel_details = ?
-             WHERE id = ? AND status NOT IN ('completed', 'rejected', 'cancelled')",
-            [$details, $orderId]
-        );
-        if ($st->rowCount() !== 1) {
-            $pdo->rollBack();
-            return false;
-        }
-
-        $product = product_by_id((int) $order['product_id']);
-        q('INSERT INTO panels (user_id, title, details, status, order_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [(int) $order['user_id'], $product['name'] ?? 'پنل', $details, 'active', $orderId, now()]);
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        error_log('[SimorghBot complete_order] ' . $e->getMessage());
-        return false;
-    }
-
-    if ($receipt !== null) {
-        send_text((int) $order['user_id'], $receipt);
-    } elseif ($adminMsgId > 0) {
-        copy_message((int) $order['user_id'], $adminChat, $adminMsgId);
-        send_text((int) $order['user_id'], '<b>اطلاعات سرویس شما ارسال شد.</b>' . "\n" .
-            'برای مشاهده، به بخش «پنل‌های من» مراجعه کنید.');
-    } else {
-        send_text((int) $order['user_id'], '<code>' . h($details) . '</code>');
-        send_text((int) $order['user_id'], '<b>اطلاعات سرویس شما ارسال شد.</b>' . "\n" .
-            'برای مشاهده، به بخش «پنل‌های من» مراجعه کنید.');
-    }
-    send_purchase_report($orderId, '✅ سفارش تکمیل شد', '✅');
-    return true;
-}
-
 /** رد سفارش؛ اگر با کیف پول بوده، مبلغ برمی‌گردد. */
-function reject_order(string $orderId): bool
+function reject_order(string $orderId, int $actor): bool
 {
+    if ($actor !== (int)cfg('admin_id')) return false;
+    // A lost POST response can mean a live account. Require a confirmed absence before refund.
+    $prior = one('SELECT status FROM orders WHERE id=?',[$orderId]);
+    if (!$prior) return false;
+    if ($prior['status']==='pg_error') {
+        $username = scalar('SELECT username FROM pg_resellers WHERE order_id=?',[$orderId]);
+        if (!$username) return false;
+        $r = pg_api('GET','/api/admins?username='.rawurlencode($username).'&limit=10');
+        if (!$r['ok'] || ($r['data']['admins'] ?? null) !== []) return false;
+    }
     $pdo = db();
     try {
         $pdo->beginTransaction();
         $order = one('SELECT * FROM orders WHERE id = ? FOR UPDATE', [$orderId]);
-        if ($order === null) {
+        if ($order === null || $order['status'] !== $prior['status']) {
             $pdo->rollBack();
             return false;
         }
 
         $st = q(
             "UPDATE orders SET status = 'rejected' WHERE id = ?
-             AND status NOT IN ('rejected', 'completed', 'cancelled')",
+             AND status IN ('waiting_admin','waiting_panel_details','pg_error')",
             [$orderId]
         );
         if ($st->rowCount() !== 1) {
@@ -734,34 +690,6 @@ function test_limit(): int
 }
 
 /** درخواست تست رایگان. برمی‌گرداند: ['ok' => bool, 'error' => string, 'id' => string] */
-function create_test_request(int $uid): array
-{
-    if (!test_enabled()) {
-        return ['ok' => false, 'error' => 'تست رایگان در حال حاضر در دسترس نیست.'];
-    }
-    $user = get_user($uid);
-    if ($user === null) {
-        return ['ok' => false, 'error' => 'کاربر پیدا نشد.'];
-    }
-    if ((int) $user['test_count'] >= test_limit()) {
-        return ['ok' => false, 'error' => 'سهمیه‌ی تست رایگان شما به پایان رسیده است.'];
-    }
-    if ((int) scalar("SELECT COUNT(*) FROM test_requests WHERE user_id = ? AND status = 'waiting'", [$uid]) > 0) {
-        return ['ok' => false, 'error' => 'درخواست تست قبلی شما هنوز در حال بررسی است.'];
-    }
-    $tid = new_id('TST');
-    q("INSERT INTO test_requests (id, user_id, status, created_at) VALUES (?, ?, 'waiting', ?)", [$tid, $uid, now()]);
-    $text = '<b>درخواست تست رایگان</b>' . "\n\n" .
-        report_user_line($uid) . "\n" .
-        'درخواست: <code>' . h($tid) . '</code>';
-    $markup = kb([[btn('ارسال تست', 'test_reply_' . $tid, 'success'), btn('رد', 'test_reject_' . $tid, 'danger')]]);
-    foreach (admin_ids() as $aid) {
-        send_text((int) $aid, $text, $markup);
-    }
-    send_report('users', $text);
-    return ['ok' => true, 'id' => $tid];
-}
-
 /* ------------------------------------------------------------------ پشتیبانی */
 
 function open_ticket(int $uid, string $message, ?string $photoId = null): int
@@ -781,63 +709,6 @@ function open_ticket(int $uid, string $message, ?string $photoId = null): int
     }
     send_report('users', $text, $photoId);
     return $tid;
-}
-
-/* ------------------------------------------------------------ موجودی پنل‌ها */
-
-/**
- * یک پنل آماده‌ی همین پلن را برای سفارش رزرو می‌کند.
- * به‌روزرسانی شرطی باعث می‌شود دو خرید همزمان یک پنل را نگیرند.
- */
-function reserve_stock(int $productId, int $uid, string $orderId): ?array
-{
-    for ($attempt = 0; $attempt < 3; $attempt++) {
-        $row = one("SELECT * FROM panel_stock WHERE product_id = ? AND status = 'available' ORDER BY id LIMIT 1", [$productId]);
-        if ($row === null) {
-            return null;
-        }
-        $st = q("UPDATE panel_stock SET status = 'sold', user_id = ?, order_id = ?, sold_at = ?
-                 WHERE id = ? AND status = 'available'", [$uid, $orderId, now(), (int) $row['id']]);
-        if ($st->rowCount() === 1) {
-            $row['status'] = 'sold';
-            $row['order_id'] = $orderId;
-            return $row;
-        }
-    }
-    return null;
-}
-
-/** آزاد کردن پنل رزروشده وقتی تحویل انجام نشد. */
-function release_stock(int $stockId): void
-{
-    q("UPDATE panel_stock SET status = 'available', user_id = NULL, order_id = NULL, sold_at = NULL WHERE id = ?", [$stockId]);
-}
-
-/** تحویل خودکار: رسید و مشخصات پنل برای مشتری ارسال می‌شود. */
-function deliver_stock_order(string $orderId, array $stock): bool
-{
-    $order = one('SELECT * FROM orders WHERE id = ?', [$orderId]);
-    if ($order === null) {
-        release_stock((int) $stock['id']);
-        return false;
-    }
-    $product = product_by_id((int) $order['product_id']);
-    $productName = (string) ($product['name'] ?? 'پلن');
-    $details = 'آدرس پنل: ' . $stock['address'] . "\n" .
-        'نام کاربری: ' . $stock['name'] . "\n" .
-        'رمز عبور: ' . $stock['password'];
-    $receipt = '<b>رسید خرید</b>' . "\n" . RULE . "\n" .
-        'پلن: <b>' . h($productName) . '</b>' . "\n" .
-        'شماره سفارش: <code>' . h($orderId) . '</code>' . "\n" .
-        'تاریخ: ' . h(now()) . "\n\n" .
-        '<b>مشخصات پنل</b>' . "\n\n" .
-        panel_details_html($details) . "\n\n" .
-        'این اطلاعات در بخش «پنل‌های من» نیز ثبت شد.';
-    if (!complete_order($orderId, 0, 0, $details, $receipt)) {
-        release_stock((int) $stock['id']);
-        return false;
-    }
-    return true;
 }
 
 /* ------------------------------------------------------------ ارسال همگانی */

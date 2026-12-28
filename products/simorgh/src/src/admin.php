@@ -43,7 +43,8 @@ function admin_menu_markup(): string
 {
     return kb([
         [btn('📊 آمار کلی', 'admin_stats', '')],
-        [btn(admin_label('panels'), 'admin_panels', ''), btn(admin_label('services'), 'admin_services', '')],
+        [btn('اتصال پاسارگارد', 'pg_setup', 'primary'), btn('صف تأیید', 'admin_pending', '')],
+        [btn(admin_label('services'), 'admin_services', '')],
         [btn(admin_label('shop'), 'admin_shop', ''), btn(admin_label('finance'), 'admin_finance', '')],
         [btn(admin_label('store'), 'admin_store', '')],
         [btn(admin_label('support'), 'admin_support', '')],
@@ -52,24 +53,11 @@ function admin_menu_markup(): string
     ]);
 }
 
-/** پیام ورود به پنل مدیریت: نسخه‌ی ربات، نام مینی‌اپ و یادآوری‌های ثابت. */
-function admin_info_text(): string
-{
-    return '<b>نسخه‌ی ربات:</b> ' . h(SB_VERSION) . "\n" .
-        '<b>نسخه‌ی مینی‌اپ:</b> ' . h(MINIAPP_VERSION) . "\n" .
-        '<b>نام مینی‌اپ:</b> ' . h(store_name()) . "\n\n" .
-        '<b>🛠 پنل مدیریت ربات</b>' . "\n" .
-        '<blockquote>این ربات کاملاً رایگان است و توسط تیم سیمرغ توسعه داده شده است.</blockquote>' . "\n" .
-        '<blockquote>هرگونه فروش یا دریافت وجه به‌عنوان استفاده از این ربات، تخلف محسوب می‌شود.</blockquote>' . "\n" .
-        '<blockquote>در صورت مشاهده‌ی فروش یا دریافت وجه، لطفاً موضوع را پیگیری کرده و نسبت به بازپس‌گیری آن اقدام کنید.</blockquote>' . "\n" .
-        '<blockquote>در صورت بروز خطا یا اختلال در عملکرد ربات، از طریق «گزارش ربات» همین پنل با ما در ارتباط باشید.</blockquote>';
-}
-
 /** صفحه‌ی مدیریت (متنی و بدون تصویر). */
 function admin_screen(int $chat, ?int $old, string $text, ?string $markup): void
 {
     // بخش پنل‌ها و فهرست مدیران همیشه شیشه‌ای زیر پیام هستند؛ بقیه‌ی صفحه‌ها تابع تنظیم چیدمان‌اند
-    $glassOnly = $markup === null || str_contains($markup, '"stock_') || str_contains($markup, '"admin_remove_');
+    $glassOnly = $markup === null || str_contains($markup, '"order_reply_') || str_contains($markup, '"pg_') || str_contains($markup, '"admin_remove_');
     if (!$glassOnly && menu_style() === 'keyboard') {
         $rows = json_decode($markup, true)['inline_keyboard'] ?? [];
         $map = [];
@@ -207,78 +195,6 @@ function admin_home_text(): string
 }
 
 /* ------------------------------------------------------------------ پیام‌های ورودی مدیر */
-
-/** مراحل افزودن پنل (آدرس، نام، رمز، پلن) و تغییر نام پنل. */
-function admin_stock_input(string $input, int $uid, int $chat, string $text): void
-{
-    $text = trim($text);
-    $cancel = kb([[btn('✖️ انصراف', 'admin_cancel', '')]]);
-    if (str_starts_with($input, 'stock_rename:')) {
-        $id = (int) substr($input, 13);
-        if (mb_strlen($text) < 2 || mb_strlen($text) > 60 || preg_match('/[\r\n]/', $text) === 1) {
-            state_set($uid, 'input', $input);
-            send_text($chat, '⚠️ نام کاربری باید بین ۲ تا ۶۰ نویسه باشد.', $cancel);
-            return;
-        }
-        $st = q("UPDATE panel_stock SET name = ? WHERE id = ? AND status = 'available'", [$text, $id]);
-        send_text($chat, $st->rowCount() === 1 ? '✅ نام کاربری به‌روز شد.' : '⚠️ این پنل دیگر قابل ویرایش نیست.',
-            kb([admin_back('stock_view_' . $id)]));
-        return;
-    }
-    $draft = json_decode(setting_get('stockdraft:' . $uid, ''), true);
-    if (!is_array($draft)) {
-        $draft = ['kind' => 'manual'];
-    }
-    if ($input === 'stock_address') {
-        if (mb_strlen($text) > 255 || preg_match('#^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?(/\S*)?$#', $text) !== 1) {
-            state_set($uid, 'input', 'stock_address');
-            send_text($chat, '⚠️ آدرس معتبر نیست. نمونه: https://panel.example.com:2053', $cancel);
-            return;
-        }
-        $draft['address'] = $text;
-        setting_set('stockdraft:' . $uid, json_encode($draft, JSON_UNESCAPED_UNICODE));
-        state_set($uid, 'input', 'stock_name');
-        send_text($chat, '<b>👤 نام کاربری پنل</b>' . "\n" . RULE . "\n" .
-            'نام کاربری ورود به پنل را ارسال کنید (۲ تا ۶۰ نویسه).', $cancel);
-        return;
-    }
-    if ($input === 'stock_name') {
-        if (mb_strlen($text) < 2 || mb_strlen($text) > 60 || preg_match('/[\r\n]/', $text) === 1) {
-            state_set($uid, 'input', 'stock_name');
-            send_text($chat, '⚠️ نام کاربری باید بین ۲ تا ۶۰ نویسه باشد.', $cancel);
-            return;
-        }
-        $draft['name'] = $text;
-        setting_set('stockdraft:' . $uid, json_encode($draft, JSON_UNESCAPED_UNICODE));
-        state_set($uid, 'input', 'stock_pass');
-        send_text($chat, '<b>🔑 رمز عبور پنل</b>' . "\n" . RULE . "\n" .
-            'رمز عبور ورود به پنل را ارسال کنید (۱ تا ۱۲۰ نویسه).', $cancel);
-        return;
-    }
-    if ($input === 'stock_pass') {
-        if (mb_strlen($text) < 1 || mb_strlen($text) > 120 || preg_match('/[\r\n]/', $text) === 1) {
-            state_set($uid, 'input', 'stock_pass');
-            send_text($chat, '⚠️ رمز عبور باید بین ۱ تا ۱۲۰ نویسه باشد.', $cancel);
-            return;
-        }
-        $draft['password'] = $text;
-        setting_set('stockdraft:' . $uid, json_encode($draft, JSON_UNESCAPED_UNICODE));
-        state_set($uid, 'input', '');
-        $products = rows('SELECT * FROM products ORDER BY plan, price LIMIT 40');
-        if ($products === []) {
-            send_text($chat, 'ابتدا یک پلن در بخش فروشگاه ثبت کنید.', kb([admin_back('admin_panels')]));
-            return;
-        }
-        $rows = [];
-        foreach ($products as $p) {
-            $rows[] = [btn((string) $p['name'] . ' · ' . (int) $p['plan'] . ' ماهه · ' . money($p['price']) . ' تومان',
-                'stock_prod_' . (int) $p['id'], '')];
-        }
-        $rows[] = admin_back('admin_panels');
-        send_text($chat, '<b>📦 انتخاب پلن</b>' . "\n" . RULE . "\n" .
-            'این پنل به کدام پلن متصل شود؟', kb($rows));
-    }
-}
 
 /** صفحه‌ی جزئیات یک مدت خرید. */
 function admin_dur_detail(int $chat, ?int $old, int $months): void
@@ -514,15 +430,6 @@ function admin_message_flow(array $m, int $uid, int $chat, string $text): bool
         return admin_product_step($product, $uid, $chat, trim($text));
     }
 
-    $orderId = state_get($uid, 'order_reply');
-    if ($orderId !== '') {
-        state_set($uid, 'order_reply', '');
-        $ok = complete_order($orderId, $chat, $msgId, $text !== '' ? $text : '✅ اطلاعات پنل به‌صورت رسانه ارسال شد.');
-        send_text($chat, $ok ? '✅ اطلاعات برای کاربر ارسال شد.' : '⚠️ این سفارش دیگر قابل تکمیل نیست.',
-            kb([admin_back('admin_pending')]));
-        return true;
-    }
-
     $testId = state_get($uid, 'test_reply');
     if ($testId !== '') {
         state_set($uid, 'test_reply', '');
@@ -593,6 +500,32 @@ function admin_run_broadcast(int $chat, int $msgId, string $type): void
 /** مقادیری که مدیر در مرحله‌ی input وارد می‌کند. */
 function admin_apply_input(string $input, int $uid, int $chat, string $text, int $msgId): void
 {
+    if (str_starts_with($input, 'pg') && $uid !== (int) cfg('admin_id')) return;
+    if ($input === 'pg_key') {
+        delete_message($chat, $msgId);
+        if (!preg_match('/^[!-~]{12,512}$/D', $text)) {
+            state_set($uid,'input',$input);
+            send_text($chat,'کلید معتبر را بدون فاصله ارسال کنید.');
+            return;
+        }
+        pg_secret_set('pg_key', $text);
+        clear_states($uid);
+        send_text($chat,'کلید ذخیره شد. اتصال را بررسی کنید.',kb([admin_back('pg_setup')]));
+        return;
+    }
+    if ($input === 'pg_trial') {
+        $parts = preg_split('/\s+/',trim(normalize_digits($text)));
+        if (count($parts)!==3 || !ctype_digit(implode('', $parts)) ||
+            min(array_map('intval',$parts))<1 || $parts[0]>2147483647 || $parts[1]>10240 || $parts[2]>168) {
+            state_set($uid,'input',$input);
+            send_text($chat,'سه عدد مثبت وارد کنید. حداکثر ۱۰۲۴۰ مگابایت و ۱۶۸ ساعت.');
+            return;
+        }
+        setting_set('pg_trial',json_encode(array_map('intval',$parts)));
+        clear_states($uid);
+        send_text($chat,'تنظیمات تست ذخیره شد.', kb([admin_back('pg_setup')]));
+        return;
+    }
     $back = kb([admin_back('admin_home')]);
     if ($input === 'card') {
         setting_set('payment_card', $text);
@@ -619,9 +552,14 @@ function admin_apply_input(string $input, int $uid, int $chat, string $text, int
         $url = pg_normalize_url($text);
         if ($url === '' || mb_strlen($url) > 200) {
             state_set($uid, 'input', 'pg_url');
-            send_text($chat, '⚠️ آدرس نامعتبر است. نمونه‌ی درست: <code>https://panel.example.com:8443</code> (فقط دامنه و پورت، بدون مسیر مثل /dashboard).', kb([[btn('✖️ انصراف', 'pg_setup', '')]]));
+            send_text($chat, '⚠️ آدرس نامعتبر است. نمونه‌ی درست: <code>https://panel.example.com:8443</code> (دامنه و پورت یا آدرس ورود).', kb([[btn('✖️ انصراف', 'pg_setup', '')]]));
             return;
         }
+        if (pg_url() !== '' && $url !== pg_url()) {
+            foreach (['pg_key','pg_username','pg_password','pg_status','pg_trial'] as $key) setting_set($key,'');
+        }
+        $path = parse_url(str_contains($text,'://') ? $text : 'https://'.$text, PHP_URL_PATH);
+        setting_set('pg_login_path',is_string($path) && preg_match('#^/[a-zA-Z0-9_/-]+$#D',$path) ? $path : '/dashboard/');
         setting_set('pg_url', $url);
         setting_set('pg_status', '');
         clear_states($uid);
@@ -643,7 +581,7 @@ function admin_apply_input(string $input, int $uid, int $chat, string $text, int
         $bounds=['data_gb'=>[1,100000],'days'=>[1,3650],'max_users'=>[1,100000]];
         if($n<$bounds[$field][0]||$n>$bounds[$field][1]){state_set($uid,'input',$input);send_text($chat,'عدد خارج از محدوده است. دوباره وارد کنید.',kb([[btn('✖️ انصراف','product_view_'.$pid,'')]]));return;}
         q('UPDATE products SET pg_'.$field.'=? WHERE id=?',[$n,$pid]); clear_states($uid);
-        send_text($chat,'✅ مشخصات نمایندگی ذخیره شد.',kb([[admin_back('product_view_'.$pid)]])); return;
+        send_text($chat,'✅ مشخصات نمایندگی ذخیره شد.',kb([admin_back('product_view_'.$pid)])); return;
     } elseif ($input === 'force_name') {
         $name = trim($text);
         if (mb_strlen($name) < 2 || mb_strlen($name) > 40 || preg_match('/[\r\n]/', $name) === 1) {
@@ -784,8 +722,6 @@ function admin_apply_input(string $input, int $uid, int $chat, string $text, int
         }
         q('UPDATE products SET price = ? WHERE id = ?', [$price, $pid]);
         send_text($chat, '✅ قیمت پلن به‌روز شد.', kb([[admin_back('product_view_' . $pid)]]));
-    } elseif ($input === 'stock_address' || $input === 'stock_name' || $input === 'stock_pass' || str_starts_with($input, 'stock_rename:')) {
-        admin_stock_input($input, $uid, $chat, $text);
     } elseif ($input === 'user_search') {
         $q = ltrim(trim($text), '@');
         $found = ctype_digit($q) ? one('SELECT user_id, first_name FROM users WHERE user_id = ?', [(int) $q])
@@ -979,6 +915,12 @@ function admin_back_users(int $uid): array
 
 function admin_callback(string $data, int $uid, int $chat, int $old): bool
 {
+    if ($data === 'admin_panels' || $data === 'stock_add') $data = 'pg_setup';
+    if (preg_match('/^(pg_|product_pg|order_reply_|order_reject_)/', $data)
+        && ($uid !== (int)cfg('admin_id') || $uid !== $chat)) {
+        send_text($chat,'این عملیات فقط در اختیار مالک ربات است.');
+        return true;
+    }
     if ($data === 'noop') {
         return true;
     }
@@ -993,14 +935,13 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
 
     if ($data === 'admin_panel') {
         clear_states($uid);
-        send_text($chat, admin_info_text());
-        $show(admin_home_text(), admin_menu_markup());
+        if (!pg_dashboard($uid, $old, true)) $show(admin_home_text(), admin_menu_markup());
         return true;
     }
 
     if ($data === 'admin_home' || $data === 'admin_cancel') {
         clear_states($uid);
-        $show(admin_home_text(), admin_menu_markup());
+        if (!pg_dashboard($uid, $old, true)) $show(admin_home_text(), admin_menu_markup());
         return true;
     }
 
@@ -1016,7 +957,7 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
             'سفارش‌های تکمیل‌شده: <b>' . $cnt("SELECT COUNT(*) FROM orders WHERE status = 'completed'") . '</b>' . "\n" .
             'مجموع فروش: <b>' . $sum("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status = 'completed'") . '</b>' . "\n" .
             'فروش امروز: <b>' . $sum("SELECT COALESCE(SUM(amount),0) FROM orders WHERE status = 'completed' AND DATE(created_at) = CURDATE()") . '</b>' . "\n" .
-            'در انتظار بررسی: <b>' . $cnt("SELECT COUNT(*) FROM orders WHERE status IN ('waiting_admin','waiting_panel_details')") . '</b>' . "\n" .
+            'در انتظار بررسی: <b>' . $cnt("SELECT COUNT(*) FROM orders WHERE status IN ('waiting_admin','waiting_panel_details','pg_error')") . '</b>' . "\n" .
             'رد یا لغو شده: <b>' . $cnt("SELECT COUNT(*) FROM orders WHERE status IN ('rejected','cancelled')") . '</b>' . "\n\n" .
             '<b>💰 امور مالی</b>' . "\n" .
             'موجودی کل کاربران: <b>' . $sum('SELECT COALESCE(SUM(balance),0) FROM users') . '</b>' . "\n" .
@@ -1024,8 +965,8 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
             'پرداخت آنلاین موفق: <b>' . $sum("SELECT COALESCE(SUM(amount),0) FROM gateway_payments WHERE status = 'paid'") . '</b>' . "\n" .
             'شارژ در انتظار: <b>' . $cnt("SELECT COUNT(*) FROM wallet_charges WHERE status = 'waiting_admin'") . '</b>' . "\n\n" .
             '<b>📦 پنل‌ها و سرویس‌ها</b>' . "\n" .
-            'پنل آماده‌ی فروش: <b>' . $cnt("SELECT COUNT(*) FROM panel_stock WHERE status = 'available'") . '</b>' . "\n" .
-            'پنل فروخته‌شده: <b>' . $cnt("SELECT COUNT(*) FROM panel_stock WHERE status = 'sold'") . '</b>' . "\n" .
+            'پلن فعال: <b>' . $cnt("SELECT COUNT(*) FROM products WHERE pg_enabled=1") . '</b>' . "\n" .
+            'نمایندگی تحویل‌شده: <b>' . $cnt("SELECT COUNT(*) FROM pg_resellers WHERE status = 'delivered'") . '</b>' . "\n" .
             'سرویس‌های فعال کاربران: <b>' . $cnt("SELECT COUNT(*) FROM panels WHERE status = 'active'") . '</b>' . "\n\n" .
             '<b>🎁 تخفیف، تست و دعوت</b>' . "\n" .
             'کدهای تخفیف فعال: <b>' . $cnt("SELECT COUNT(*) FROM discount_codes WHERE active = 1") . '</b>' . "\n" .
@@ -1071,9 +1012,10 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
             $rows[] = [btn('✅ تأیید شارژ', 'wallet_approve_' . $c['id'], ''), btn('❌ رد', 'wallet_reject_' . $c['id'], '')];
         }
         foreach (rows("SELECT o.*, p.name AS pname FROM orders o LEFT JOIN products p ON p.id = o.product_id
-                       WHERE o.status IN ('waiting_admin','waiting_panel_details') ORDER BY o.created_at LIMIT 10") as $o) {
-            $lines[] = '' . h($o['pname'] ?? 'محصول') . ' | ' . money($o['amount']) . ' تومان | کاربر ' . $o['user_id'];
-            $rows[] = [btn('تأیید و تحویل', 'order_reply_' . $o['id'], ''), btn('❌ رد', 'order_reject_' . $o['id'], '')];
+                       WHERE o.status IN ('waiting_admin','waiting_panel_details','pg_error') ORDER BY o.created_at LIMIT 10") as $o) {
+            if ($uid !== (int)cfg('admin_id')) continue;
+            $lines[] = h($o['id']).' · ' . h($o['pname'] ?? 'محصول') . ' | ' . money($o['amount']) . ' تومان | کاربر ' . $o['user_id'];
+            $rows[] = [btn('تأیید '.$o['id'], 'order_reply_' . $o['id'], ''), btn('❌ رد', 'order_reject_' . $o['id'], '')];
         }
         if (count($lines) === 2) {
             $lines[] = 'موردی برای بررسی وجود ندارد.';
@@ -1591,7 +1533,6 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
                 [btn('⌨️ چیدمان دکمه‌ها', 'admin_layout', ''), btn('🎨 رنگ دکمه‌ها', 'admin_colors', '')],
                 [btn('📑 مرکز گزارش‌ها', 'admin_reports', ''), btn('👑 مدیران و دسترسی', 'admin_admins', '')],
                 [btn('📣 ارسال همگانی', 'admin_broadcast', ''), btn('📢 عضویت اجباری', 'admin_force', '')],
-                [btn('🔄 بروزرسانی ربات', 'upd_status', '')],
                 [btn('🩺 وضعیت سیستم', 'sys_status', '')],
                 [btn('📦 پشتیبان‌گیری', 'admin_backup', '')],
                 [btn('✏️ ویرایش متن‌های ربات', 'admin_texts', '')],
@@ -1671,36 +1612,30 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
         if ($pending !== null && in_array($pending['status'], ['waiting_admin', 'waiting_panel_details', 'pg_error'], true)) {
             $product = product_by_id((int)$pending['product_id']);
             if ($product !== null && (int)($product['pg_enabled'] ?? 0) === 1) {
-                $result = pg_create_reseller_for_order((string)$pending['id']);
+                $result = pg_create_reseller_for_order($uid, (string)$pending['id']);
                 if (!empty($result['ok'])) {
                     card_set_status($chat, $old, '✅ نمایندگی ساخته و تحویل شد', (int)$pending['user_id']);
-                    send_text($chat, '✅ نمایندگی پاسارگارد با موفقیت ساخته و برای خریدار ارسال شد.', kb([admin_back('admin_pending')]));
+                    send_text($chat, !empty($result['notified']) ? 'نمایندگی ساخته و برای خریدار ارسال شد.' : 'ارسال پیام خصوصی ناموفق بود. مشخصات در پنل‌های من در دسترس خریدار است.', kb([admin_back('admin_pending')]));
                 } else {
                     card_set_status($chat, $old, '⚠️ خطای ساخت؛ نیازمند بررسی', (int)$pending['user_id']);
                     send_text($chat, '⚠️ نمایندگی ساخته نشد. سفارش در وضعیت خطا باقی ماند؛ پس از رفع مشکل می‌توانید دوباره «تأیید و تحویل» را بزنید.\n'.h((string)($result['error']??'خطای نامشخص')), kb([admin_back('admin_pending')]));
                 }
                 return true;
             }
-            $stock = reserve_stock((int) $pending['product_id'], (int) $pending['user_id'], (string) $pending['id']);
-            if ($stock !== null && deliver_stock_order((string) $pending['id'], $stock)) {
-                card_set_status($chat, $old, '✅ تحویل شده', (int) $pending['user_id']);
-                send_text($chat, '✅ سفارش تحویل شد و پنل به‌صورت خودکار برای مشتری ارسال شد.', kb([admin_back('admin_pending')]));
-                return true;
-            }
+            $show('ابتدا فروش پاسارگارد را برای این پلن فعال کنید.', kb([admin_back('admin_products')]));
+            return true;
         }
-        state_set($uid, 'order_reply', $mm[1]);
-        $show('اطلاعات پنل را برای کاربر ارسال کنید (متن یا فایل).',
-            kb([[btn('✖️ انصراف', 'admin_cancel', '')], admin_back('admin_pending')]));
+        $show('سفارش در انتظار تأیید نیست.', kb([admin_back('admin_pending')]));
         return true;
     }
 
     if (preg_match('/^order_reject_(.+)$/', $data, $mm) === 1) {
         $order = one('SELECT user_id FROM orders WHERE id = ?', [$mm[1]]);
-        $done = reject_order($mm[1]);
+        $done = reject_order($mm[1],$uid);
         if ($done && $order !== null) {
             card_set_status($chat, $old, '❌ رد شده', (int) $order['user_id']);
         }
-        send_text($chat, $done ? '❌ سفارش رد شد.' : '⚠️ این سفارش قبلاً تعیین تکلیف شده است.',
+        send_text($chat, $done ? '❌ سفارش رد شد.' : 'رد انجام نشد. وضعیت سفارش و نبود حساب در پاسارگارد را بررسی کنید.',
             kb([admin_back('admin_pending')]));
         return true;
     }
@@ -1791,21 +1726,17 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
         return true;
     }
 
-    if ($data === 'admin_panels') {
-        $available = (int) scalar("SELECT COUNT(*) FROM panel_stock WHERE status = 'available'");
-        $sold = (int) scalar("SELECT COUNT(*) FROM panel_stock WHERE status = 'sold'");
-        $show('<b>📦 مدیریت پنل‌ها</b>' . "\n" . RULE . "\n" .
-            'پنل‌های آماده‌ی فروش: <b>' . $available . '</b>' . "\n" .
-            'پنل‌های فروخته‌شده: <b>' . $sold . '</b>' . "\n\n" .
-            'پس از خرید یا تأیید سفارش، پنل متناسب با پلن به‌صورت خودکار برای مشتری ارسال می‌شود.',
-            kb([
-                [btn('➕ افزودن پنل', 'stock_add', ''), btn('📋 فهرست پنل‌ها', 'stock_list_0', '')],
-                [btn('🗑 حذف پنل', 'stock_delpick_0', '')],
-                admin_back('admin_home'),
-            ]));
+    if ($data === 'pg_set_key' || $data === 'pg_set_trial') {
+        $key = $data === 'pg_set_key';
+        state_set($uid,'input',$key ? 'pg_key' : 'pg_trial');
+        $show($key ? 'کلید API پاسارگارد را ارسال کنید. پیام حذف می‌شود.' :
+            'شناسه گروه، حجم به مگابایت و اعتبار به ساعت را با فاصله بفرستید. نمونه برای گروه ۲، ۲۰۰ مگابایت و ۶ ساعت'. "\n<code>2 200 6</code>", kb([admin_back('pg_setup')]));
         return true;
     }
-
+    if ($data === 'pg_clear_key') {
+        setting_set('pg_key','');
+        $data = 'pg_setup';
+    }
     if ($data === 'pg_setup') {
         clear_states($uid);
         $url = (string) setting_get('pg_url', '');
@@ -1814,15 +1745,20 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
         $show('<b>🛰 پنل پاسارگارد (PasarGuard)</b>' . "\n" . RULE . "\n" .
             'آدرس پنل: <code>' . h($url !== '' ? $url : 'ثبت نشده') . '</code>' . "\n" .
             'اطلاعات ورود: ' . $keyState . "\n" .
-            ($last !== '' ? 'آخرین تست: ' . h($last) . "\n" : '') . "\n" .
-            'آدرس پنل، نام کاربری و رمز عبور ادمین اصلی (ترجیحاً Owner) را ثبت کنید. رمز در دیتابیس رمزنگاری می‌شود.' . "\n\n" .
+            'روش ورود • '.(pg_secret_get('pg_key') !== '' ? 'کلید API' : 'نام کاربری و رمز')."\n".
+            'تست • '.h(pg_trial_label())."\n".
+            ($last !== '' ? 'آخرین بررسی • '.h($last)."\n" : '').
+            'ابتدا آدرس را ثبت کنید. برای اتصال، کلید API یا نام کاربری و رمز لازم است. با تغییر دامنه، اطلاعات اتصال پاک می‌شود.' . "\n\n" .
             '⚠️ پنل باید با https و گواهی معتبر در دسترس باشد. اگر هاست شما اتصال خروجی به پورت‌های غیراستاندارد (مثل 8000) را مسدود کرده، پنل را روی پورت 443 قرار دهید.',
             kb([
                 [btn('🔗 ثبت آدرس پنل', 'pg_set_url', '')],
+                [btn('کلید API', 'pg_set_key', ''), btn('حذف کلید و استفاده از رمز', 'pg_clear_key', '')],
+                [btn('گروه و حجم تست', 'pg_set_trial', ''),btn('سقف و وضعیت تست', 'admin_test', '')],
+                [btn('پلن‌های فروش', 'admin_products','')],
                 [btn('👤 ثبت نام کاربری ادمین', 'pg_set_username', '')],
                 [btn('🔐 ثبت رمز عبور ادمین', 'pg_set_password', '')],
                 [btn('🧪 تست اتصال', 'pg_test', 'success')],
-                admin_back('stock_add'),
+                admin_back('admin_home'),
             ]));
         return true;
     }
@@ -1830,7 +1766,7 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
     if ($data === 'pg_set_url') {
         state_set($uid, 'input', 'pg_url');
         $show('<b>🔗 آدرس پنل</b>' . "\n" . RULE . "\n" .
-            'آدرس کامل پنل را با https ارسال کنید. نمونه: <code>https://panel.example.com:8000</code>',
+            'آدرس HTTPS ورود را بفرستید. مسیر پیش‌فرض /dashboard/ است. نمونه <code>https://panel.example.com:8000/dashboard/</code>',
             kb([[btn('✖️ انصراف', 'pg_setup', '')]]));
         return true;
     }
@@ -1847,7 +1783,7 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
     if ($data === 'pg_test') {
         if (!pg_configured()) {
             $show('<b>⚠️ اتصال کامل نیست</b>' . "\n" . RULE . "\n" .
-                'ابتدا آدرس پنل، نام کاربری و رمز ادمین اصلی را ثبت کنید.',
+                'ابتدا آدرس و کلید API یا اطلاعات ورود مالک پاسارگارد را ثبت کنید.',
                 kb([[btn('⬅️ بازگشت', 'pg_setup', '')]]));
             return true;
         }
@@ -1880,48 +1816,6 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
         $show('<b>✏️ عدد دلخواه</b>' . "\n" . RULE . "\n" .
             'تعداد دقیقه را بین ۱ تا ۱۴۴۰ ارسال کنید. نمونه: <code>15</code>',
             kb([[btn('✖️ انصراف', 'fin_auto', '')]]));
-        return true;
-    }
-
-    if ($data === 'upd_status') {
-        $c = upd_check();
-        if (!$c['ok']) {
-            $text = '<b>🔄 بروزرسانی ربات</b>' . "\n" . RULE . "\n" .
-                'نسخه‌ی فعلی: <b>' . h(SB_VERSION) . '</b>' . "\n" . h((string) $c['error']);
-            $rows = [[btn('🔍 بررسی دوباره', 'upd_status', '')], admin_back('admin_store')];
-        } elseif ($c['available']) {
-            $notes = trim((string) $c['notes']);
-            $snippet = $notes === '' ? '' : "\n\n<b>تغییرات:</b>\n" . h(mb_substr($notes, 0, 600));
-            $text = '<b>🔄 بروزرسانی ربات</b>' . "\n" . RULE . "\n" .
-                'نسخه‌ی فعلی: <b>' . h(SB_VERSION) . '</b>' . "\n" .
-                'نسخه‌ی جدید: <b>' . h($c['version']) . '</b>' . $snippet;
-            $rows = [[btn('⬇️ نصب نسخه‌ی ' . $c['version'], 'upd_confirm', 'success')],
-                [btn('🔍 بررسی دوباره', 'upd_status', '')], admin_back('admin_store')];
-        } else {
-            $text = '<b>🔄 بروزرسانی ربات</b>' . "\n" . RULE . "\n" .
-                'نسخه‌ی فعلی: <b>' . h(SB_VERSION) . '</b>' . "\n" . '✅ شما آخرین نسخه را دارید.';
-            $rows = [[btn('🔍 بررسی دوباره', 'upd_status', '')], admin_back('admin_store')];
-        }
-        $last = (string) setting_get('update_last', '');
-        if ($last !== '') {
-            $text .= "\n\n" . 'آخرین بروزرسانی: ' . h($last) . ' (از ' . h((string) setting_get('update_from', '')) . ' به ' . h((string) setting_get('update_to', '')) . ')';
-        }
-        $show($text, kb($rows));
-        return true;
-    }
-
-    if ($data === 'upd_confirm') {
-        $show('<b>⚠️ تأیید نصب</b>' . "\n" . RULE . "\n" .
-            'پیش از نصب، از کد فعلی پشتیبان گرفته می‌شود. تنظیمات، پایگاه‌داده و پوشه‌ی storage تغییر نمی‌کنند.' . "\n" .
-            'در صورت خطا، همه‌ی تغییرات خودکار برگردانده می‌شوند.',
-            kb([[btn('✅ بله، نصب کن', 'upd_apply', 'success')], [btn('✖️ انصراف', 'upd_status', '')]]));
-        return true;
-    }
-
-    if ($data === 'upd_apply') {
-        $r = upd_apply();
-        $show(($r['ok'] ? '<b>✅ بروزرسانی انجام شد</b>' : '<b>❌ بروزرسانی انجام نشد</b>') . "\n" . RULE . "\n" . h((string) $r['message']),
-            kb([[btn('🔍 بررسی وضعیت', 'upd_status', '')], admin_back('admin_store')]));
         return true;
     }
 
@@ -1958,153 +1852,6 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
             : '<b>❌ اجرای پس‌زمینه ممکن نیست</b>' . "\n" . RULE . "\n" . h((string) $r['error']) . "\n\n" .
               'در این حالت تأیید خودکار فقط با cron هر دقیقه دقیق کار می‌کند. دستور آن در امور مالی ← تأیید خودکار رسید نمایش داده می‌شود.',
             kb([[btn('⬅️ بازگشت به وضعیت سیستم', 'sys_status', '')]]));
-        return true;
-    }
-
-    if ($data === 'stock_add') {
-        clear_states($uid);
-        setting_set('stockdraft:' . $uid, '');
-        $show('<b>➕ افزودن پنل</b>' . "\n" . RULE . "\nنوع پنل را انتخاب کنید.", kb([
-            [btn('پنل پاسارگارد (PasarGuard)', 'pg_setup', '')],
-            [btn('فروش دستی', 'stock_type_manual', '')],
-            admin_back('admin_panels'),
-        ], false));
-        return true;
-    }
-
-    if ($data === 'stock_type_manual') {
-        setting_set('stockdraft:' . $uid, json_encode(['kind' => 'manual'], JSON_UNESCAPED_UNICODE));
-        state_set($uid, 'input', 'stock_address');
-        $show('<b>🌐 آدرس پنل</b>' . "\n" . RULE . "\n" .
-            'آدرس پنل را ارسال کنید. نمونه: https://panel.example.com:2053',
-            kb([[btn('✖️ انصراف', 'admin_cancel', '')], admin_back('stock_add')]));
-        return true;
-    }
-
-    if (preg_match('/^stock_list_(\d+)$/', $data, $mm) === 1) {
-        [$items, $page, $pages] = paginate(rows('SELECT s.id, s.name, s.status, p.name AS pname
-            FROM panel_stock s LEFT JOIN products p ON p.id = s.product_id ORDER BY s.id DESC'), (int) $mm[1], 8);
-        $rows = [];
-        foreach ($items as $it) {
-            $rows[] = [btn(mb_substr((string) $it['name'], 0, 24) . ' · ' . mb_substr((string) ($it['pname'] ?? 'بدون پلن'), 0, 16) .
-                ' · ' . ($it['status'] === 'available' ? '🟢 آماده' : '🔴 فروخته شد'), 'stock_view_' . $it['id'], '')];
-        }
-        if ($items === []) {
-            $rows[] = [btn('پنلی ثبت نشده است', 'admin_panels', '')];
-        }
-        $nav = page_row('stock_list_', $page, $pages);
-        if ($nav !== []) {
-            $rows[] = $nav;
-        }
-        $rows[] = admin_back('admin_panels');
-        $show('<b>📋 فهرست پنل‌ها</b>' . "\n" . RULE . "\nصفحه " . ($page + 1) . ' از ' . $pages, kb($rows));
-        return true;
-    }
-
-    if (preg_match('/^stock_view_(\d+)$/', $data, $mm) === 1) {
-        $s = one('SELECT s.*, p.name AS pname FROM panel_stock s LEFT JOIN products p ON p.id = s.product_id WHERE s.id = ?', [(int) $mm[1]]);
-        if ($s === null) {
-            $show('⚠️ این پنل پیدا نشد.', kb([admin_back('stock_list_0')]));
-            return true;
-        }
-        $id = (int) $s['id'];
-        $available = $s['status'] === 'available';
-        $details = panel_details_html('آدرس پنل: ' . $s['address'] . "\n" . 'نام کاربری: ' . $s['name'] . "\n" . 'رمز عبور: ' . $s['password']);
-        $head = '<b>' . h((string) ($s['pname'] ?? 'بدون پلن')) . '</b>' . "\n" .
-            'وضعیت: <b>' . ($available ? '🟢 آماده‌ی فروش' : '🔴 فروخته شد') . '</b>' . "\n" .
-            'تاریخ ثبت: ' . h((string) $s['created_at']);
-        $tail = '';
-        if (!$available) {
-            $tail = "\n\n" . 'شماره سفارش: <code>' . h((string) $s['order_id']) . '</code>' . "\n" .
-                'شناسه‌ی خریدار: <code>' . (int) $s['user_id'] . '</code>';
-        }
-        $rows = [];
-        if ($available) {
-            $rows[] = [btn('✏️ تغییر نام کاربری', 'stock_rename_' . $id, ''), btn('🗑 حذف پنل', 'stock_del_' . $id, '')];
-        }
-        $rows[] = admin_back('stock_list_0');
-        $show($head . "\n" . RULE . "\n" . $details . $tail, kb($rows));
-        return true;
-    }
-
-    if (preg_match('/^stock_rename_(\d+)$/', $data, $mm) === 1) {
-        if (one("SELECT id FROM panel_stock WHERE id = ? AND status = 'available'", [(int) $mm[1]]) === null) {
-            $show('⚠️ این پنل دیگر قابل ویرایش نیست.', kb([admin_back('stock_list_0')]));
-            return true;
-        }
-        state_set($uid, 'input', 'stock_rename:' . (int) $mm[1]);
-        $show('نام کاربری جدید را ارسال کنید (۲ تا ۶۰ نویسه).',
-            kb([[btn('✖️ انصراف', 'admin_cancel', '')], admin_back('stock_view_' . (int) $mm[1])]));
-        return true;
-    }
-
-    if (preg_match('/^stock_del_(\d+)$/', $data, $mm) === 1) {
-        $id = (int) $mm[1];
-        $s = one('SELECT s.*, p.name AS pname FROM panel_stock s LEFT JOIN products p ON p.id = s.product_id WHERE s.id = ?', [$id]);
-        if ($s === null) {
-            $show('⚠️ این پنل پیدا نشد.', kb([admin_back('stock_list_0')]));
-            return true;
-        }
-        if ($s['status'] !== 'available') {
-            $show('⚠️ این پنل فروخته شده و قابل حذف نیست.', kb([admin_back('stock_view_' . $id)]));
-            return true;
-        }
-        $show('<b>🗑 حذف پنل</b>' . "\n" . RULE . "\n" .
-            'پلن: ' . h((string) ($s['pname'] ?? 'بدون پلن')) . "\n" .
-            'نام کاربری: <b>' . h((string) $s['name']) . '</b>' . "\n\n" .
-            'پنل برای همیشه حذف می‌شود. آیا تأیید می‌کنید؟',
-            kb([[btn('✅ بله، حذف شود', 'stock_delok_' . $id, '')], admin_back('stock_view_' . $id)]));
-        return true;
-    }
-
-    if (preg_match('/^stock_delok_(\d+)$/', $data, $mm) === 1) {
-        $st = q("DELETE FROM panel_stock WHERE id = ? AND status = 'available'", [(int) $mm[1]]);
-        $show($st->rowCount() === 1 ? '✅ پنل با موفقیت حذف شد.' : '⚠️ این پنل حذف نشد؛ احتمالاً قبلاً فروخته شده است.',
-            kb([admin_back('stock_list_0')]));
-        return true;
-    }
-
-    if (preg_match('/^stock_delpick_(\d+)$/', $data, $mm) === 1) {
-        [$items, $page, $pages] = paginate(rows("SELECT s.id, s.name, p.name AS pname FROM panel_stock s
-            LEFT JOIN products p ON p.id = s.product_id WHERE s.status = 'available' ORDER BY s.id DESC"), (int) $mm[1], 8);
-        $rows = [];
-        foreach ($items as $it) {
-            $rows[] = [btn(mb_substr((string) ($it['pname'] ?? 'بدون پلن'), 0, 16) . ' · ' . mb_substr((string) $it['name'], 0, 24),
-                'stock_del_' . $it['id'], '')];
-        }
-        if ($items === []) {
-            $rows[] = [btn('پنل آماده‌ای برای حذف وجود ندارد', 'admin_panels', '')];
-        }
-        $nav = page_row('stock_delpick_', $page, $pages);
-        if ($nav !== []) {
-            $rows[] = $nav;
-        }
-        $rows[] = admin_back('admin_panels');
-        $show('<b>🗑 حذف پنل</b>' . "\n" . RULE . "\nپنلی را که می‌خواهید حذف شود انتخاب کنید.", kb($rows));
-        return true;
-    }
-
-    if (preg_match('/^stock_prod_(\d+)$/', $data, $mm) === 1) {
-        $draft = json_decode(setting_get('stockdraft:' . $uid, ''), true);
-        $p = product_by_id((int) $mm[1]);
-        if (!is_array($draft) || !isset($draft['address'], $draft['name'], $draft['password']) || $p === null) {
-            $show('⚠️ اطلاعات پنل ناقص است. لطفاً از ابتدا دوباره شروع کنید.', kb([admin_back('stock_add')]));
-            return true;
-        }
-        q('INSERT INTO panel_stock (product_id, kind, name, address, password, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [(int) $p['id'], 'manual', (string) $draft['name'], (string) $draft['address'], (string) $draft['password'], 'available', now()]);
-        $id = (int) db()->lastInsertId();
-        setting_set('stockdraft:' . $uid, '');
-        $ready = (int) scalar("SELECT COUNT(*) FROM panel_stock WHERE product_id = ? AND status = 'available'", [(int) $p['id']]);
-        $show('✅ <b>پنل با موفقیت ثبت شد</b>' . "\n" . RULE . "\n" .
-            'پلن: <b>' . h((string) $p['name']) . '</b>' . "\n" .
-            'پنل‌های آماده‌ی این پلن: <b>' . $ready . '</b>' . "\n\n" .
-            'پس از خرید یا تأیید سفارش این پلن، مشخصات پنل به‌صورت خودکار برای مشتری ارسال می‌شود.',
-            kb([
-                [btn('مشاهده‌ی پنل', 'stock_view_' . $id, '')],
-                [btn('➕ افزودن پنل دیگر', 'stock_add', '')],
-                admin_back('admin_panels'),
-            ]));
         return true;
     }
 
@@ -2224,10 +1971,8 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
         }
         $labels = ['completed' => '✅ تکمیل شده', 'waiting_receipt' => '🕓 منتظر رسید', 'waiting_admin' => 'در انتظار بررسی', 'waiting_panel_details' => '🕓 در انتظار ارسال پنل', 'rejected' => '❌ رد شده', 'cancelled' => '🚫 لغو شده'];
         $buttons = [];
-        if (in_array($o['status'], ['waiting_admin', 'waiting_panel_details'], true)) {
+        if ($uid === (int)cfg('admin_id') && in_array($o['status'], ['waiting_admin', 'waiting_panel_details', 'pg_error'], true)) {
             $buttons[] = [btn('📤 تحویل سفارش', 'order_reply_' . $o['id'], '')];
-        }
-        if (!in_array($o['status'], ['rejected', 'cancelled', 'completed'], true)) {
             $buttons[] = [btn('❌ رد سفارش', 'order_reject_' . $o['id'], '')];
         }
         $buttons[] = [admin_back('admin_orders')];
@@ -2401,6 +2146,10 @@ function admin_callback(string $data, int $uid, int $chat, int $old): bool
         $pid=(int)$mm[1]; $p=product_by_id($pid);
         if(!$p){$show('محصول پیدا نشد.',kb([admin_back('admin_products')]));return true;}
         $enable=(int)($p['pg_enabled']??0)===1?0:1;
+        if ($enable && !pg_configured()) {
+            $show('ابتدا اتصال پاسارگارد را تنظیم کنید.',kb([admin_back('pg_setup')]));
+            return true;
+        }
         if($enable && ((int)$p['pg_data_gb']<1||(int)$p['pg_days']<1||(int)$p['pg_max_users']<1)){$show('ابتدا حجم، اعتبار و سقف اکانت را تنظیم کنید.',kb([admin_back('product_view_'.$pid)]));return true;}
         q('UPDATE products SET pg_enabled=? WHERE id=?',[$enable,$pid]); $show($enable?'✅ فروش نمایندگی پاسارگارد برای این پلن فعال شد.':'⛔ فروش خودکار نمایندگی غیرفعال شد.',kb([admin_back('product_view_'.$pid)]));return true;
     }

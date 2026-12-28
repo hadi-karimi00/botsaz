@@ -260,7 +260,7 @@ function menu_rows(int $uid): array
          ['label' => label_of('panels'), 'callback' => 'my_panels', 'color' => color_of('panels')]],
     ];
     $second = [];
-    if (test_enabled()) {
+    if (pg_trial_ready()) {
         $second[] = ['label' => label_of('test'), 'callback' => 'free_test', 'color' => color_of('test')];
     }
     $second[] = ['label' => label_of('wallet'), 'callback' => 'wallet', 'color' => color_of('wallet')];
@@ -405,4 +405,47 @@ function panel_details_html(string $details): string
         $blocks[] = '<b>' . h($label) . '</b>' . "\n" . '<code>' . "\u{2066}" . h($value) . "\u{2069}" . '</code>';
     }
     return implode("\n\n", $blocks);
+}
+
+/** Rich home cards. Older Bot API servers fall back to the normal menu. */
+function pg_dashboard(int $uid, ?int $old, bool $admin): bool
+{
+    $user = get_user($uid);
+    $title = $admin ? 'مدیریت فروشگاه' : store_name();
+    $blocks = [['type'=>'heading','size'=>2,'text'=>$title]];
+    if ($admin) {
+        $stats = [
+            'پاسارگارد'=>pg_configured() ? 'تنظیم شده' : 'نیاز به اتصال',
+            'تست رایگان'=>pg_trial_ready() ? pg_trial_label() : 'غیرفعال',
+            'منتظر تأیید'=>scalar("SELECT COUNT(*) FROM orders WHERE status IN ('waiting_admin','waiting_panel_details','pg_error')"),
+            'نمایندگی فعال'=>scalar("SELECT COUNT(*) FROM pg_resellers WHERE status='delivered'")
+        ];
+    } else {
+        $blocks[] = ['type'=>'paragraph','text'=>'برای دریافت نمایندگی، پلن را انتخاب کنید. پس از تأیید مالک، مشخصات ورود در همین گفتگو و بخش پنل‌های من در دسترس است.'];
+        $stats = [
+            'کیف پول'=>money($user['balance']).' تومان',
+            'پنل فعال'=>scalar("SELECT COUNT(*) FROM panels WHERE user_id=? AND status='active'",[$uid])
+        ];
+        if (pg_trial_ready()) {
+            [, $mb,$hours] = pg_trial_settings();
+            $stats['اشتراک تست'] = "$mb مگابایت · $hours ساعت";
+            $stats['تست باقی‌مانده'] = max(0,test_limit()-(int)$user['test_count']);
+        }
+    }
+    $cells = [];
+    foreach ($stats as $key=>$value) {
+        $cells[] = [['text'=>$key,'align'=>'right','valign'=>'middle'],
+                    ['text'=>(string)$value,'align'=>'center','valign'=>'middle']];
+    }
+    $blocks[] = ['type'=>'table','is_compact'=>true,'is_striped'=>true,'cells'=>$cells];
+    $markup = $admin ? admin_menu_markup() : main_menu_markup($uid);
+    foreach (json_decode($markup,true)['inline_keyboard'] as $row) {
+        $blocks[] = ['type'=>'buttons','buttons'=>$row];
+    }
+    $result = tg_raw(cfg('bot_token'),'sendRichMessage',[
+        'chat_id'=>$uid,'rich_message'=>json_encode(['is_rtl'=>true,'blocks'=>$blocks],JSON_UNESCAPED_UNICODE)
+    ]);
+    if (empty($result['ok'])) return false;
+    if ($old) delete_message($uid,$old);
+    return true;
 }

@@ -64,7 +64,7 @@ function show_menu(int $chat, int $uid, ?int $old = null): void
 function show_product_confirm(int $chat, int $uid, int $productId, ?int $old = null): void
 {
     $p = product_by_id($productId);
-    if ($p === null) {
+    if (!pg_sellable($p)) {
         screen($chat, $old, 'این پلن در حال حاضر موجود نیست.', kb([back_row('buy_panel')]));
         return;
     }
@@ -84,6 +84,8 @@ function show_product_confirm(int $chat, int $uid, int $productId, ?int $old = n
     $pricing = price_with_discount((int) $p['price'], $discount);
     $lines = ['<b>تأیید خرید</b>', RULE,
         'پلن: <b>' . h((string) $p['name']) . '</b>',
+        $p['pg_days'].' روز · '.$p['pg_data_gb'].' گیگابایت · '.$p['pg_max_users'].' کاربر',
+        'تحویل پس از تأیید مالک فروشگاه',
         'قیمت: ' . money($p['price']) . ' تومان'];
     if ($discount !== null) {
         $lines[] = 'کد تخفیف <code>' . h($discount['code']) . '</code> (' . fa((string) $discount['percent']) . '٪): '
@@ -107,6 +109,7 @@ function show_product_confirm(int $chat, int $uid, int $productId, ?int $old = n
 
 function show_home(int $chat, int $uid, string $name, ?int $old = null): void
 {
+    if ($chat === $uid && pg_dashboard($uid, $old, false)) return;
     if (menu_style() === 'keyboard') {
         send_text($chat, home_text($name), reply_menu_markup($uid));
         setting_set('keyboard_active', '1');
@@ -431,7 +434,7 @@ function customer_callback(string $data, int $uid, string $name, int $chat, int 
             screen($chat, $old, '⚠️ این مدت دیگر فعال نیست.', kb([back_row('buy_panel')]));
             return;
         }
-        $items = rows('SELECT * FROM products WHERE plan = ? ORDER BY price, id', [$plan]);
+        $items = rows('SELECT * FROM products WHERE pg_enabled=1 AND plan = ? ORDER BY price, id', [$plan]);
         if ($items === []) {
             screen($chat, $old, 'در حال حاضر پلنی برای ' . plan_title($plan) . ' ثبت نشده است.',
                 kb([back_row('buy_panel')]));
@@ -447,7 +450,7 @@ function customer_callback(string $data, int $uid, string $name, int $chat, int 
     }
     if (preg_match('/^plan_([123])$/', $data, $mm) === 1) {
         $plan = (int) $mm[1];
-        $items = rows('SELECT * FROM products WHERE plan = ? ORDER BY price, id', [$plan]);
+        $items = rows('SELECT * FROM products WHERE pg_enabled=1 AND plan = ? ORDER BY price, id', [$plan]);
         if ($items === []) {
             screen($chat, $old, 'در حال حاضر پلنی برای ' . fa((string) $plan) . 'ماهه ثبت نشده است.',
                 kb([back_row('buy_panel')]));
@@ -491,7 +494,7 @@ function customer_callback(string $data, int $uid, string $name, int $chat, int 
         screen($chat, $old, '<b>پرداخت انجام شد</b>' . "\n" . RULE . "\n" .
             'مبلغ پرداختی: ' . money($result['amount']) . ' تومان' . "\n" .
             'شماره سفارش: <code>' . h($result['order_id']) . '</code>' . "\n" .
-            ($result['delivered'] ? 'رسید و مشخصات سرویس برای شما ارسال شد.' : 'اطلاعات سرویس شما به‌زودی ارسال می‌شود.'), kb([
+            'ساخت نمایندگی پس از تأیید مالک انجام می‌شود.', kb([
             [btn('سفارش‌های من', 'my_orders', '')], back_row(),
         ]));
         return;
@@ -584,7 +587,7 @@ function customer_callback(string $data, int $uid, string $name, int $chat, int 
             screen($chat, $old, 'سرویس پیدا نشد.', kb([back_row('my_panels')]));
             return;
         }
-        screen($chat, $old, '<b>' . h($p['title']) . '</b>' . "\n\n" . panel_details_html((string) $p['details']),
+        screen($chat, $old, '<b>' . h($p['title']) . '</b>' . "\n\n" . panel_details_html(pg_panel_details($p)),
             kb([back_row('my_panels')]));
         return;
     }
@@ -607,7 +610,7 @@ function customer_callback(string $data, int $uid, string $name, int $chat, int 
 
     if ($data === 'my_orders') {
         $labels = ['completed' => 'تکمیل شده', 'waiting_receipt' => 'منتظر رسید',
-            'waiting_admin' => 'در انتظار بررسی', 'waiting_panel_details' => 'در حال آماده‌سازی',
+            'waiting_admin' => 'در انتظار بررسی', 'waiting_panel_details' => 'منتظر تأیید مالک', 'pg_error'=>'نیازمند بررسی مالک','pg_creating'=>'در حال ساخت',
             'rejected' => 'رد شده', 'cancelled' => 'لغو شده'];
         $lines = ['<b>سفارش‌های من</b>', '━━━━━━━━━━━━━━━━━━━━'];
         foreach (user_orders($uid) as $o) {
@@ -640,8 +643,7 @@ function customer_callback(string $data, int $uid, string $name, int $chat, int 
             screen($chat, $old, '' . $r['error'], kb([back_row()]));
             return;
         }
-        screen($chat, $old, ' <b>درخواست تست رایگان شما ثبت شد.</b>' . "\n" .
-            'پس از بررسی، نتیجه در همین گفتگو برای شما ارسال می‌شود.', kb([back_row()]));
+        screen($chat, $old, '<b>اشتراک تست پاسارگارد</b>'."\n".h($r['message'])."\n<code>".h($r['url']).'</code>', kb([back_row()]));
         return;
     }
 

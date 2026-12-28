@@ -124,6 +124,10 @@ def test_pasargad_rich_callback_and_fallback():
     class Telegram {
         public $error = 0;
         public function call($method, $args) {
+            if ($this->error === -1) {
+                $this->error = 0;
+                return ['error_code'=>400,'description'=>'CUSTOM_EMOJI_INVALID'];
+            }
             return ['method'=>$method, 'error_code'=>$this->error, 'body'=>$args];
         }
         public function sendMessage($chat, $text, $options) {
@@ -132,7 +136,7 @@ def test_pasargad_rich_callback_and_fallback():
     }
     $client = new Telegram();
     $options = ['reply_markup'=>['inline_keyboard'=>[[['text'=>'Admin', 'callback_data'=>'admin.home']]]]];
-    foreach ([0, 400, 404, 429] as $error) {
+    foreach ([0, 400, 404, 429, -1] as $error) {
         $client->error = $error;
         echo json_encode(BotsazRich::send($client, 42, "Home\nOrders: 12", $options)), PHP_EOL;
     }
@@ -141,9 +145,15 @@ def test_pasargad_rich_callback_and_fallback():
     result = subprocess.check_output(
         [PHP, "-r", script, str(PRODUCTS / "pasargad/Rich.php")], text=True
     )
-    success, bad, unsupported, retry = map(json.loads, result.splitlines())
+    success, bad, unsupported, retry, plain = map(json.loads, result.splitlines())
     assert success["method"] == retry["method"] == "sendRichMessage"
     rich = success["body"]["rich_message"]
+    from aiogram.types import InputRichMessage
+    InputRichMessage.model_validate(rich)
+    InputRichMessage.model_validate(plain["body"]["rich_message"])
+    assert rich["blocks"][0]["text"][0]["type"] == "custom_emoji"
+    assert isinstance(plain["body"]["rich_message"]["blocks"][0]["text"], str)
+    assert plain["body"]["rich_message"]["blocks"][1:] == rich["blocks"][1:]
     assert rich["is_rtl"] and rich["blocks"][1]["type"] == "table"
     assert rich["blocks"][-1]["buttons"][0]["callback_data"] == "admin.home"
     assert bad == unsupported

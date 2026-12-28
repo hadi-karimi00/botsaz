@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends util-linux ngin
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /var/www/pasargad
 ADD https://github.com/alisystemit/Pasargad-Representatives-Bot-Telegram.git#b0c20e61dfa78fd28c5a6ba49c5d3f14419f25e5 ./
-COPY pasargad/*.php /opt/pasargad/
+COPY pasargad/*.php pasargad/dashboard.js pasargad/theme.css /opt/pasargad/
 RUN chmod 755 /opt/pasargad && chmod 644 /opt/pasargad/*.php && php /opt/pasargad/ui.php && php -l /opt/pasargad/Rich.php && mkdir -p data/logs && chown -R www-data:www-data data
 COPY faoxima/platform/php-pool.conf /usr/local/etc/php-fpm.d/zz-platform.conf
 COPY pasargad/nginx.conf /opt/pasargad/nginx.conf

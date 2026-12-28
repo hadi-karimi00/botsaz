@@ -9,7 +9,9 @@ final class BotsazRich {
             str_contains($lines[0], 'داشبورد') => 'داشبورد مدیریتی',
             default => 'پنل مدیریت نمایندگی‌ها',
         };
-        $blocks = [['type'=>'heading', 'size'=>2, 'text'=>"پاسارگاد • $title"]];
+        $heading = "پاسارگاد • $title";
+        $emoji = ['type'=>'custom_emoji', 'custom_emoji_id'=>'5368324170671202286', 'alternative_text'=>'👍'];
+        $blocks = [['type'=>'heading', 'size'=>2, 'text'=>[$emoji, " $heading"]]];
         $rows = [];
         $flush = static function () use (&$blocks, &$rows) {
             if ($rows) {
@@ -21,9 +23,10 @@ final class BotsazRich {
             $line = trim(html_entity_decode(strip_tags($line), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             if ($line === '' || preg_match('/^[┌└═]|^👇/u', $line)) continue;
             $line = preg_replace('/^[│• ]+/u', '', $line);
+            if ($line === 'چی انجام بدم؟ 👇') continue;
             $pair = explode(': ', $line, 2);
             if (count($pair) === 2 && mb_strlen($pair[0]) <= 35) {
-                $rows[] = [['text'=>$pair[0], 'align'=>'right'], ['text'=>$pair[1], 'align'=>'center']];
+                $rows[] = [['text'=>$pair[0], 'align'=>'right', 'valign'=>'middle'], ['text'=>$pair[1], 'align'=>'center', 'valign'=>'middle']];
             } else {
                 $flush();
                 $blocks[] = ['type'=>'paragraph', 'text'=>$line];
@@ -35,7 +38,11 @@ final class BotsazRich {
             3 => 'ارتباط با مشتریان و تنظیمات',
             6 => 'گزارش‌ها و راهنما',
             8 => 'ابزارهای نمایندگی',
-        ] : [];
+        ] : ($title === 'منوی اصلی نماینده' ? [
+            0 => 'پنل و فروشگاه',
+            2 => 'سفارش و خدمات',
+            5 => 'دسترسی سریع',
+        ] : []);
         foreach ($options['reply_markup']['inline_keyboard'] ?? [] as $index => $buttons) {
             if (isset($sections[$index])) {
                 $blocks[] = ['type'=>'heading', 'size'=>3, 'text'=>$sections[$index]];
@@ -48,6 +55,12 @@ final class BotsazRich {
         }
         $result = $bot->call('sendRichMessage', ['chat_id'=>$chatId,
             'rich_message'=>['is_rtl'=>true, 'blocks'=>$blocks]]);
+        // Some bot owners cannot use premium emoji. Keep rich controls if possible.
+        if (($result['error_code'] ?? 0) === 400 && stripos($result['description'] ?? '', 'emoji') !== false) {
+            $blocks[0]['text'] = "👍 $heading";
+            $result = $bot->call('sendRichMessage', ['chat_id'=>$chatId,
+                'rich_message'=>['is_rtl'=>true, 'blocks'=>$blocks]]);
+        }
         if (in_array($result['error_code'] ?? 0, [400, 404], true)) {
             return $bot->sendMessage($chatId, $text, $options);
         }

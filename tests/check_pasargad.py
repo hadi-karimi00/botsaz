@@ -1,6 +1,7 @@
 """Run offline upstream tests in a temporary archive, never on a customer bot."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,10 @@ def adapt_fakes(root):
             r"""        if ($method === 'sendRichMessage') {
             $lines = $rows = [];
             foreach ($params['rich_message']['blocks'] as $block) {
-                if (isset($block['text'])) $lines[] = $block['text'];
+                if (isset($block['text'])) {
+                    $text = $block['text'];
+                    $lines[] = is_array($text) ? implode('',array_filter($text,'is_string')) : $text;
+                }
                 if (isset($block['buttons'])) $rows[] = $block['buttons'];
                 foreach ($block['cells'] ?? [] as $cells) $lines[] = implode(': ', array_column($cells, 'text'));
             }
@@ -71,6 +75,14 @@ def run(repo):
         )
         for script in ("configure.php", "ui.php", "migrate.php"):
             subprocess.run(["php", PRODUCT / script], cwd=root, env=env, check=True)
+        assets = root / "assets/webapp"
+        script = (assets / "app.js").read_text()
+        assert "function tile(" in script  # Also used outside the home dashboard.
+        assert "${dashboard(d)}" in script and "${adminActions(d)}" in script
+        assert 'id="findAction"' in script and ".shortcut" in (assets / "app.css").read_text()
+        assert "v1.1.0" in (assets / "index.html").read_text()
+        if shutil.which("node"):
+            subprocess.run(["node", "--check", assets / "app.js"], check=True)
         adapt_fakes(root)
         for suite in SUITES:
             subprocess.run(

@@ -191,9 +191,11 @@ async def finalize_success(session: AsyncSession, instance_id: int, container_id
             pct = Decimal(await get_setting(session, "referral_percent", "10"))
             commission = (price * pct / Decimal("100")).quantize(Decimal("1"))
             if commission > 0:
-                await wallet.credit(session, owner.ref_by, commission, "referral_commission",
+                credit = await wallet.credit(session, owner.ref_by, commission, "referral_commission",
                                     f"ref:{inst.id}", ref=inst.domain,
-                                    meta={"from_user": inst.user_id, "instance_id": inst.id})
+                                    meta={"from_user": inst.user_id, "instance_id": inst.id, "percent": str(pct)})
+                # Only the transaction that performed the transition may send a notice.
+                inst._commission_notice = (credit.user_id, commission, credit.balance_after)
     await session.flush()
     return inst
 

@@ -12,7 +12,7 @@ import asyncio
 import json
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -25,17 +25,17 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, MenuButtonWebApp, Message, WebAppInfo
 from sqlalchemy import func, select
 
-from app.bot import admin, broadcast
+from app.bot import admin, broadcast, referrals
 from app.bot import keyboards as kb
-from app.bot.rich import deliver
+from app.bot.rich import deliver, load_icons
 from app.core.config import get_settings
 from app.core.crypto import decrypt, encrypt, fingerprint
-from app.db.models import Instance, Payment, Plan, Product, Referral, Setting, Transaction, User
+from app.db.models import Instance, Payment, Plan, Product, Setting, Transaction, User
 from app.db.session import SessionFactory
 from app.provisioner.client import ProvisionerClient, ProvisionerError
+from app.services import accounts, provisioning, readiness
 from app.services import instances as inst_svc
 from app.services import payments as pay_svc
-from app.services import provisioning, readiness
 from app.services import wallet as wallet_svc
 from app.services.pricing import CATALOG, get_setting, list_plans
 
@@ -89,23 +89,9 @@ async def clear_state(uid: int) -> None:
 
 # ── users ─────────────────────────────────────────────────────────────────────
 
-async def ensure_user(uid: int, username: str | None, ref_by: int | None = None) -> User:
-    async with SessionFactory() as session, session.begin():
-        user = (await session.execute(select(User).where(User.id == uid))).scalar_one_or_none()
-        if user is None:
-            valid_ref = None
-            if ref_by and ref_by != uid:
-                exists = (await session.execute(select(User.id).where(User.id == ref_by))).first()
-                valid_ref = ref_by if exists else None
-            user = User(id=uid, username=username, ref_by=valid_ref, balance_toman=Decimal("0"))
-            session.add(user)
-            if valid_ref:
-                session.add(Referral(referrer_id=valid_ref, referred_id=uid))
-            await session.flush()
-        elif username and user.username != username:
-            user.username = username
-            await session.flush()
-        return user
+async def ensure_user(uid: int, username: str | None, ref_by: int | str | None = None) -> User:
+    async with SessionFactory.begin() as session:
+        return await accounts.ensure(session, uid, username, ref_by)
 
 
 # ── rendering helpers ─────────────────────────────────────────────────────────
@@ -174,6 +160,8 @@ async def on_start(message: Message, bot: Bot) -> None:
     args = (message.text or "").split()
     if len(args) > 1 and args[1].isdecimal() and len(args[1]) <= 16:
         ref_by = int(args[1])
+    elif len(args) > 1 and re.fullmatch(r"r_[A-Za-z0-9_-]{22}", args[1]):
+        ref_by = args[1][2:]
     await clear_state(user.id)
     me = await ensure_user(user.id, user.username, ref_by)
     if me.is_banned:
@@ -315,9 +303,7 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             return
 
         if data == "terms:accept":
-            async with SessionFactory() as session, session.begin():
-                u = (await session.execute(select(User).where(User.id == uid))).scalar_one()
-                u.terms_accepted_at = datetime.now(timezone.utc)
+            await accounts.accept_terms(SessionFactory, uid)
             await show_menu(msg, uid)
 
         elif data == "menu:home":
@@ -551,20 +537,27 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             await set_state(uid, {"step": "await_amount"})
             await safe_edit(msg, TEXTS["ask_amount"], kb.render_back_only(TEXTS, "menu:account"))
 
-        elif data == "menu:referral":
-            async with SessionFactory() as session:
-                joined = (await session.execute(select(func.count()).select_from(Referral).where(Referral.referrer_id == uid))).scalar()
-                purchases = (await session.execute(select(func.count()).select_from(Instance).where(
-                    Instance.user_id.in_(select(Referral.referred_id).where(Referral.referrer_id == uid)),
-                    Instance.is_trial.is_(False), Instance.status != "failed"))).scalar()
-                from app.db.models import Transaction as Tx
+        elif data == referrals.HOME:
+            await clear_state(uid)
+            async with SessionFactory.begin() as session:
+                text, buttons = await referrals.dashboard(session, uid, BOT_USERNAME)
+            await safe_edit(msg, text, buttons)
 
-                comm = (await session.execute(select(func.coalesce(func.sum(Tx.amount_toman), 0)).where(
-                    Tx.user_id == uid, Tx.type == "referral_commission"))).scalar()
-            text = TEXTS["referral_body"].format(
-                link=f"https://t.me/{BOT_USERNAME}?start={uid}" if BOT_USERNAME else str(uid),
-                joined=joined, purchases=purchases, commission=fmt_money(Decimal(comm)))
-            await safe_edit(msg, text, kb.render_back_only(TEXTS))
+        elif data == "ref:banner":
+            async with SessionFactory.begin() as session:
+                link = await referrals.invite_link(session, uid, BOT_USERNAME)
+            await deliver(bot, uid, TEXTS["invite_banner"].format(link=link),
+                          kb.markup([[kb.btn_url("🚀 شروع ساخت ربات", link)]]))
+
+        elif data == "ref:rules":
+            async with SessionFactory() as session:
+                pct = await get_setting(session, "referral_percent", "10")
+            await safe_edit(msg, TEXTS["referral_rules"].format(pct=pct), kb.render_back_only(TEXTS, referrals.HOME))
+
+        elif match := re.fullmatch(r"ref:(joined|credits):([0-9]{1,6})", data):
+            async with SessionFactory() as session:
+                text, buttons = await referrals.history(session, uid, match[1], int(match[2]))
+            await safe_edit(msg, text, buttons)
 
         elif data == "menu:support":
             async with SessionFactory() as session:
@@ -942,6 +935,7 @@ async def main() -> None:
             await readiness.notify(readiness.report(["telegram"]))
             raise SystemExit(f"Telegram startup failed: {type(exc).__name__}") from None
         BOT_USERNAME = me.username or ""
+        await load_icons(bot)
         if hook.url:
             await readiness.notify(readiness.report(["webhook"]))
             raise SystemExit("Existing seller webhook detected")

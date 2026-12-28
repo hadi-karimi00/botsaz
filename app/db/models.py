@@ -30,7 +30,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # telegram id
     username: Mapped[str | None] = mapped_column(String(64))
     first_name: Mapped[str | None] = mapped_column(String(128))
-    ref_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    invite_code: Mapped[str | None] = mapped_column(String(24), unique=True)
+    ref_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     balance_toman: Mapped[object] = mapped_column(Numeric(18, 8), nullable=False, default=0)
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_banned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

@@ -167,3 +167,20 @@ def test_telegram_tips_hide_credentials():
     assert "DNS" not in provisioning.telegram_tip("Telegram setWebhook http_401")
     assert "AAAA" in provisioning.telegram_tip("Telegram setWebhook dns")
     assert "private-token" not in provisioning.telegram_tip("Telegram setWebhook private-token")
+
+
+@pytest.mark.asyncio
+async def test_premium_emoji_rejection_preserves_rich_buttons(monkeypatch):
+    monkeypatch.setattr(rich, "_icons", {})
+    bot = AsyncMock()
+    bot.get_forum_topic_icon_stickers.return_value = [SimpleNamespace(emoji="🎁", custom_emoji_id="123")]
+    await rich.load_icons(bot)
+    text = "🎁 دعوت"
+    bot.send_rich_message.side_effect = [
+        TelegramBadRequest(method=SendRichMessage(chat_id=1, rich_message=rich.card(text)),
+                           message="CUSTOM_EMOJI_INVALID"), True]
+    await rich.deliver(bot, 1, text, keyboards.render_back_only(main.TEXTS))
+    premium, plain = [c.kwargs["rich_message"].blocks for c in bot.send_rich_message.await_args_list]
+    assert premium[0].text[0].custom_emoji_id == "123"
+    assert plain[0].text == text and plain[1:] == premium[1:]
+    bot.send_message.assert_not_called()

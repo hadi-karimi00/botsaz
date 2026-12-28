@@ -937,3 +937,134 @@ def test_pasargad_backup_fails_closed(tmp_path):
         assert archive.extractfile("data/bot.sqlite-wal").read() == b"wal"
     driver.drop_db_and_user.assert_not_called()
     container.remove.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_invite_link_and_first_touch(db, monkeypatch):
+    from app.bot import main, referrals, rich
+    from app.services import accounts
+
+    monkeypatch.setattr(main, "SessionFactory", db)
+    async with db.begin() as session:
+        screen, buttons = await referrals.dashboard(session, 2, "seller_bot")
+        link = buttons.inline_keyboard[0][1].copy_text.text
+        assert link in screen and link.startswith("https://t.me/seller_bot?start=r_")
+        assert "start%3Dr_" in buttons.inline_keyboard[0][0].url
+        rows = [b.buttons for b in rich.card(screen, buttons).blocks if b.type == "buttons"]
+        assert rows[0][1].copy_text.text == link
+    code = link.split("?start=r_")[1]
+    async with db.begin() as session:
+        assert link == await referrals.invite_link(session, 2, "seller_bot")
+    users = await asyncio.gather(*(main.ensure_user(300, None, code) for _ in range(3)))
+    assert all(u.ref_by == 2 for u in users)
+    assert (await main.ensure_user(300, "renamed", 1)).ref_by == 2
+    assert (await main.ensure_user(301, None, 2)).ref_by == 2
+    assert (await main.ensure_user(302, None, 302)).ref_by is None
+    assert (await main.ensure_user(303, None, "invalid")).ref_by is None
+    await asyncio.gather(accounts.accept_terms(db, 300), api.accept_terms(users[0]))
+    api.readiness.notify.assert_awaited_once()
+    assert api.readiness.notify.await_args.kwargs["recipient"] == 2
+    async with db.begin() as session:
+        (await session.get(User, 2)).is_banned = True
+        text, _ = await referrals.history(session, 2, "joined", 0)
+        assert "renamed" not in text and "قوانین پذیرفته شد" in text
+    assert (await main.ensure_user(304, None, code)).ref_by is None
+
+
+@pytest.mark.asyncio
+async def test_invite_payout_and_stats(db, monkeypatch):
+    from app.bot import admin, referrals
+    from app.services import provisioning
+
+    monkeypatch.setattr(api.S, "telegram_owner_ids", "1")
+    async with db.begin() as s:
+        (await s.get(User, 1)).ref_by = 2
+    failed = await buy(db, token="failed")
+    inst = await buy(db)
+    async with db.begin() as s:
+        await instances.finalize_failure(s, failed.id, "test")
+        screen, _ = await referrals.dashboard(s, 2, "seller_bot")
+        assert "خریدهای پورسانت‌دار: 0" in screen
+        row = await instances.finalize_success(s, inst.id, "container")
+    await provisioning.report_result(row, {}, chat=True)
+    async with db.begin() as s:
+        replay = await instances.finalize_success(s, inst.id, "container")
+        expected = Decimal(inst.meta["price_toman"]) / 10
+        assert await wallet.get_balance(s, 2) == expected
+        screen, _ = await referrals.dashboard(s, 2, "seller_bot")
+        assert "نرخ تبدیل: 100.0٪" in screen and f"کل واریزی: {expected:,.0f}" in screen
+        history, _ = await referrals.history(s, 2, "credits", 0)
+        assert f"{expected:,.0f} تومان" in history
+        with pytest.raises(instances.InvalidOrder):
+            await admin.view(s, 2, "admin:affiliates")
+        title, _, _ = await admin.view(s, 1, "admin:affiliates")
+        assert "واریزی‌ها: 1" in title
+    await provisioning.report_result(replay, {}, chat=True)
+    api.readiness.notify.assert_awaited_once()
+    assert api.readiness.notify.await_args.kwargs["recipient"] == 2
+
+
+@pytest.mark.asyncio
+async def test_chat_invitation_roundtrip(db, monkeypatch):
+    from aiogram import Bot
+    from aiogram.types import Update
+    from app.bot import main
+
+    sent = []
+
+    async def record(self, method, **kwargs):
+        sent.append(method)
+        return True
+
+    monkeypatch.setattr(Bot, "__call__", record)
+    monkeypatch.setattr(main, "SessionFactory", db)
+    monkeypatch.setattr(main, "clear_state", AsyncMock())
+    monkeypatch.setattr(main, "BOT_USERNAME", "seller_bot")
+    monkeypatch.setattr(main.S, "telegram_owner_ids", "99")
+
+    async def dispatch(uid, action):
+        person = {"id": uid, "is_bot": False, "first_name": "Test"}
+        msg = {"date": 1700000000, "message_id": 41, "from": person, "text": action,
+               "chat": {"id": uid, "type": "private"}}
+        payload = {"message": msg} if action.startswith("/") else {
+            "callback_query": {"id": "test", "from": person, "chat_instance": "chat",
+                               "data": action, "message": msg}}
+        sent.clear()
+        await main.app.feed_update(bot, Update.model_validate({"update_id": 12, **payload}))
+        return next(x.rich_message for x in sent if getattr(x, "rich_message", None))
+
+    async with Bot("111111:test") as bot:
+        menu = await dispatch(2, "menu:referral")
+        banner = await dispatch(2, "ref:banner")
+        link = banner.blocks[-1].buttons[0].url
+        assert link in menu.model_dump_json()
+        await dispatch(333, "/start " + link.split("?start=")[1])
+        await dispatch(333, "terms:accept")
+        for action in ("ref:joined:0", "ref:credits:0", "ref:rules"):
+            view = await dispatch(2, action)
+            assert view.blocks[-1].buttons[0].callback_data == "menu:referral"
+    async with db() as session:
+        assert (await session.get(User, 333)).ref_by == 2
+
+
+@pytest.mark.asyncio
+async def test_invite_exclusions_and_paging(db):
+    from app.bot import referrals
+    from app.db.models import Setting
+
+    async with db.begin() as s:
+        (await s.get(User, 1)).ref_by = 2
+        s.add_all(User(id=i, ref_by=2) for i in range(10, 17))
+    for kind in ("trial", "hourly", "monthly"):
+        row = await buy(db, kind=kind, token=f"fake-{kind}")
+        async with db.begin() as s:
+            if kind == "monthly":
+                await s.merge(Setting(key="referral_percent", value="0"))
+            await instances.finalize_success(s, row.id, "container")
+            assert await wallet.get_balance(s, 2) == 0
+    async with db.begin() as s:
+        text, _ = await referrals.dashboard(s, 2, "seller_bot")
+        assert "غیرفعال" in text
+        for page, dest in [(0, 1), (1, 0)]:
+            _, markup = await referrals.history(s, 2, "joined", page)
+            assert markup.inline_keyboard[0][0].callback_data == f"ref:joined:{dest}"

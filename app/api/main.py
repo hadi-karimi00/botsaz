@@ -34,7 +34,7 @@ from app.db.session import SessionFactory
 from app.provisioner.client import ProvisionerClient, ProvisionerError
 from app.services import instances as inst_svc
 from app.services import payments as pay_svc
-from app.services import provisioning, readiness
+from app.services import accounts, provisioning, readiness
 from app.services import wallet as wallet_svc
 from app.services.pricing import CATALOG, get_setting, list_plans
 
@@ -83,12 +83,7 @@ async def current_user(authorization: str = Header(default="")) -> User:
     tg_user = validate_init_data(init_data, S.telegram_bot_token)
     uid = int(tg_user["id"])
     async with SessionFactory() as session, session.begin():
-        user = (await session.execute(select(User).where(User.id == uid))).scalar_one_or_none()
-        if user is None:
-            user = User(id=uid, username=tg_user.get("username"), first_name=tg_user.get("first_name"),
-                        balance_toman=Decimal("0"))
-            session.add(user)
-            await session.flush()
+        user = await accounts.ensure(session, uid, tg_user.get("username"), first_name=tg_user.get("first_name"))
         if user.is_banned:
             raise HTTPException(403, "account disabled")
         return user
@@ -163,12 +158,7 @@ async def me(user: User = Depends(current_user)) -> dict:
 
 @app.post("/api/terms/accept")
 async def accept_terms(user: User = Depends(current_user)) -> dict:
-    from datetime import datetime, timezone
-
-    async with SessionFactory() as session, session.begin():
-        row = (await session.execute(select(User).where(User.id == user.id))).scalar_one()
-        if row.terms_accepted_at is None:
-            row.terms_accepted_at = datetime.now(timezone.utc)
+    await accounts.accept_terms(SessionFactory, user.id)
     return {"ok": True}
 
 

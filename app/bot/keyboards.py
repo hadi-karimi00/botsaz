@@ -131,6 +131,7 @@ def render_admin(t: dict) -> InlineKeyboardMarkup:
         [btn_blue("کاربران", "admin:users"), btn_blue("ربات‌های کاربران", "admin:bots")],
         [btn_blue("جستجوی کاربر یا ربات", "admin:search"), btn_blue("ارسال همگانی", "bc:home")],
         [btn_blue(t["btn_pending_payments"], "admin:payments")],
+        [btn_blue("📊 دعوت‌ها و پورسانت‌ها", "admin:affiliates")],
         [btn_blue("فروش، پلن‌ها و تنظیمات", "admin:settings")],
         [btn_blue("سلامت سرویس‌ها", "admin:health"), btn_blue("راهنمای مینی‌اپ", "admin:webapp")],
         [btn_blue("گزارش عملیات", "admin:audit"), btn_blue("به‌روزرسانی", "admin:stats")],

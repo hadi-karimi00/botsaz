@@ -76,6 +76,11 @@ async def report_result(inst, job, *, chat=False):
         await readiness.notify(f"⚠️ نصب ناموفق • سفارش #{inst.id}\nربات: @{inst.bot_username}\n"
                                f"خریدار: {inst.user_id}\nمسیر: /{inst.domain}\n{tip}")
     elif inst.status == "running":
+        if notice := getattr(inst, "_commission_notice", None):
+            del inst._commission_notice
+            uid, amount, balance = notice
+            await readiness.notify(f"💰 پورسانت دعوت واریز شد\nمبلغ: {amount:,.0f} تومان\n"
+                                   f"موجودی پس از واریز: {balance:,.0f} تومان", recipient=uid)
         if warning := job.get("menu_warning"):
             await readiness.notify(f"⚠️ ربات @{inst.bot_username} فعال شد • سفارش #{inst.id}\n"
                                    f"دکمه منو تأیید نشد.\n{telegram_tip(warning)}")

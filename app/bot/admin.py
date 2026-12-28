@@ -6,6 +6,7 @@ from secrets import token_hex
 
 from sqlalchemy import func, select
 
+from app.bot import referrals
 from app.bot.keyboards import btn_blue as button
 from app.bot.keyboards import btn_red, markup
 from app.core.config import get_settings
@@ -112,6 +113,8 @@ def confirmation(action, target, label, value, back):
 async def view(s, uid, data):
     require_owner(uid)
     _, kind, *args = data.split(":")
+    if kind == "affiliates":
+        return screen(*await referrals.overview(s))
     if kind in ("users", "bots", "audit", "payments", "ledger", "invites", "receipts"):
         page = max(0, int(args[0])) if args else 0
         owner = int(args[1]) if len(args) > 1 else 0
@@ -317,7 +320,7 @@ async def view(s, uid, data):
             f"موجودی: {money(user.balance_toman)} تومان\nتعداد ربات‌ها: {count}\n"
             f"وضعیت: {'مسدود' if user.is_banned else 'فعال'}"
         )
-        referrals = await s.scalar(
+        invited_count = await s.scalar(
             select(func.count(User.id)).where(User.ref_by == target)
         )
         paid = await s.scalar(
@@ -326,7 +329,7 @@ async def view(s, uid, data):
             )
         )
         text += (
-            f"\nشارژ تأییدشده: {money(paid or 0)} تومان\nدعوت‌شده‌ها: {referrals}"
+            f"\nشارژ تأییدشده: {money(paid or 0)} تومان\nدعوت‌شده‌ها: {invited_count}"
             f"\nمعرف: {user.ref_by or 'ندارد'}\nپذیرش قوانین: {'بله' if user.terms_accepted_at else 'خیر'}"
         )
         rows = [

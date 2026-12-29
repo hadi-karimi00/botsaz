@@ -31,11 +31,6 @@ CATALOG = {
         "0.9.5",
         "مدیریت سرویس، سفارش و نمایندگی با مینی‌اپ، گزارش مالی و یادآوری انقضا. سازگار با مرزبان، هیدیفای و میکروتیک. نسخهٔ تغییر‌یافته از ربات میرزا (MirzaBot).",
     ),
-    "simorgh": (
-        "پنل‌ساز سیمرغ",
-        "3.4.0",
-        "نسخهٔ سفارشی سیمرغ با اتصال API به PasarGuard، اشتراک تست محدود، خرید در چت و مینی‌اپ و تحویل نمایندگی فقط با تأیید مالک. کیف پول، زرین‌پال و کد تخفیف.",
-    ),
 }
 
 
@@ -47,16 +42,14 @@ async def seed_if_empty(session: AsyncSession) -> None:
         if new:
             product = Product(
                 slug=slug,
-                is_active=slug == "faoxima" or settings.instance_mode == "webhook",
+                is_active=slug != "mirza" or settings.instance_mode == "webhook",
             )
             session.add(product)
         product.title_fa = title
         product.desc_fa = desc
-        product.image = {
-            "faoxima": settings.product_image,
-            "mirza": settings.mirza_image,
-            "simorgh": settings.simorgh_image,
-        }[slug]
+        product.image = (
+            settings.product_image if slug == "faoxima" else settings.mirza_image
+        )
         await session.flush()
         if not new:
             # Only replace the previous factory defaults for future purchases.

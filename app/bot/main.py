@@ -338,9 +338,6 @@ async def on_callback(query: CallbackQuery, bot: Bot) -> None:
             buttons = kb.render_product_card(TEXTS, pid, bool(trial[0]))
             if product.slug == "mirza":
                 buttons.inline_keyboard.insert(-1, [kb.btn_url("منبع اصلی • ربات میرزا", "https://github.com/mahdiMGF2/mirzabot")])
-            if product.slug == "simorgh":
-                buttons.inline_keyboard.insert(-1, [kb.btn_url("منبع اصلی • سیمرغ",
-                    "https://github.com/vexrondev/Simorgh-Bot")])
             buttons.inline_keyboard.insert(-1, [kb.btn_url("مشخصات و منبع محصول",
                 f"https://github.com/hadi-karimi00/botsaz/tree/main/products/{product.slug}")])
             await safe_edit(msg, text, buttons)
@@ -812,7 +809,6 @@ async def on_private_text(message: Message, bot: Bot) -> None:
         await deliver(client, uid, text, buttons)
         return
 
-    buyer_is_owner = False
     if step == "await_token" and message.text:
         token = message.text.strip()
         try:
@@ -828,7 +824,6 @@ async def on_private_text(message: Message, bot: Bot) -> None:
             return
         fp = fingerprint(token)
         async with SessionFactory() as session:
-            buyer_is_owner = await session.scalar(select(Product.slug).where(Product.id == int(st["product_id"]))) == "simorgh"
             dup = (await session.execute(
                 select(Instance.id).where(Instance.bot_token_fingerprint == fp, Instance.status.not_in(("deleted", "failed")))
             )).first()
@@ -839,14 +834,12 @@ async def on_private_text(message: Message, bot: Bot) -> None:
         st.update({"step": "await_admin_id", "token_encrypted": encrypt(token),
                    "bot_username": me["result"]["username"],
                    "webhook_warn": bool((wh.get("result") or {}).get("url"))})
-        if not buyer_is_owner:
-            await set_state(uid, st)
-            await deliver(client, uid, TEXTS["ask_admin_id"])
-            return
-        step = "await_admin_id"
+        await set_state(uid, st)
+        await deliver(client, uid, TEXTS["ask_admin_id"])
+        return
 
     if step == "await_admin_id" and message.text:
-        raw = str(uid) if buyer_is_owner else message.text.strip()
+        raw = message.text.strip()
         if not raw.isdecimal() or len(raw) > 16 or not 0 < int(raw) < 2**52:
             await deliver(client, uid, TEXTS["admin_id_invalid"])
             return

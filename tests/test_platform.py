@@ -441,8 +441,7 @@ async def test_admin_settings_and_search(db, monkeypatch):
         assert await pricing.get_setting(s, "support_username") == "@support"
 
 
-@pytest.mark.parametrize("simorgh", [False, True])
-def test_telegram_menu_and_webhook(monkeypatch, simorgh):
+def test_telegram_menu_and_webhook(monkeypatch):
     from app.provisioner import driver
 
     client = Mock()
@@ -451,7 +450,6 @@ def test_telegram_menu_and_webhook(monkeypatch, simorgh):
     menu = {"type": "default"}
     slug = "u-0123456789abcdef1234"
     prefix = f"https://bot.example.com/{slug}"
-    hook = prefix + ("/webhook.php" if simorgh else "/index.php")
 
     def respond(url, json):
         nonlocal menu
@@ -460,19 +458,14 @@ def test_telegram_menu_and_webhook(monkeypatch, simorgh):
         if method == "setChatMenuButton":
             menu = json["menu_button"]
         if method == "setWebhook":
-            assert json["url"] == hook
-            if simorgh:
-                assert json["allowed_updates"] == ["message", "callback_query"]
-                assert not json["drop_pending_updates"]
-            else:
-                assert "allowed_updates" not in json
-        result = {"getChatMenuButton": menu, "getWebhookInfo": {"url": hook}}.get(method, True)
+            assert json["url"] == prefix + "/index.php"
+        result = {"getChatMenuButton": menu, "getWebhookInfo": {"url": prefix + "/index.php"}}.get(method, True)
         return httpx.Response(200, json={"ok": True, "result": result})
 
     client.post.side_effect = respond
     instance = DockerDriver("", "", "", "", 3306, "")
-    instance._setup_webhook("bot.example.com", slug, "fake", simorgh=simorgh)
-    assert menu["web_app"]["url"] == prefix + ("/miniapp.php" if simorgh else "/app/")
+    instance._setup_webhook("bot.example.com", slug, "fake")
+    assert menu["web_app"]["url"] == prefix + "/app/"
     assert calls == ["setWebhook", "getWebhookInfo", "setChatMenuButton", "getChatMenuButton"]
 
 
@@ -539,7 +532,7 @@ def test_new_tenant_path_and_router():
     assert args["labels"][router + ".rule"] == f"Host(`{host}`) && (Path(`/{slug}`) || PathPrefix(`/{slug}/`))"
     assert args["labels"][router + ".tls.certresolver"] == "le"
     driver.verify_webapp.assert_called_once_with(host, slug)
-    driver._setup_webhook.assert_called_once_with(host, slug, "fake", simorgh=False)
+    driver._setup_webhook.assert_called_once_with(host, slug, "fake")
 
 
 @pytest.mark.parametrize("failure", ["menu", "dns", "stale", "timeout", "rate_limit", "conflict", "default_menu", "delayed_menu"])
@@ -604,7 +597,8 @@ async def test_catalog_toman_and_mirza_provisioning(db, monkeypatch):
         user = await s.get(User, 1)
         catalog = await api.catalog(user)
         upstream = Path(__file__).resolve().parents[1] / "products/faoxima/src/version"
-        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5", "3.4.0"]
+        assert [p["slug"] for p in catalog] == ["faoxima", "mirza"]
+        assert [p["version"] for p in catalog] == [upstream.read_text().strip(), "0.9.5"]
         assert (await api.me(user))["preset"] == 199000
         for item in catalog:
             assert Decimal(item["plans"][0]["price_toman"]) == 199000
@@ -854,25 +848,23 @@ async def test_upgrade_stopped_bot_keeps_state(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_simorgh_order_status_and_restart(db, monkeypatch):
+async def test_mirza_order_status_and_restart(db, monkeypatch):
     from app.db.models import Product
     from app.services import provisioning, readiness
     from app.bot import keyboards
 
     async with db.begin() as s:
         plan = await s.scalar(select(Plan).join(Product).where(
-            Product.slug == "simorgh", Plan.kind == "monthly", Plan.months == 1))
+            Product.slug == "mirza", Plan.kind == "monthly", Plan.months == 1))
         assert plan.price_toman == 199000
         inst = await instances.create_purchase(
             s, user_id=1, product_id=plan.product_id, plan=plan, admin_telegram_id=2,
-            bot_token="test", bot_username="demo_bot", idempotency_key="new_simorgh")
+            bot_token="test", bot_username="demo_bot", idempotency_key="new_mirza")
         payload = provisioning.payload(inst, plan)
-        assert payload["bot_username"] == "demo_bot"
-        assert inst.admin_telegram_id == 1
-        assert payload["image"] == api.S.simorgh_image
+        assert inst.admin_telegram_id == 2
+        assert payload["image"] == api.S.mirza_image
         await instances.finalize_success(s, inst.id, "container")
         assert readiness.miniapp_launch(inst) == "https://t.me/demo_bot"
-        assert "سیمرغ" in readiness.instance_guide(inst)
     client = AsyncMock()
     client.status.return_value = "running"
     monkeypatch.setattr(api, "provisioner", client)
@@ -892,27 +884,6 @@ async def test_simorgh_order_status_and_restart(db, monkeypatch):
     rows = keyboards.render_instance_detail(TEXTS, inst.id, "running", False).inline_keyboard
     actions = {btn.callback_data for row in rows for btn in row}
     assert {f"inst:status:{inst.id}", f"inst:restart:{inst.id}"} <= actions
-
-
-def test_simorgh_install():
-    driver = DockerDriver("", "mariadb", "", "", 3306, "customerdata")
-    driver._client = Mock()
-    driver.create_db_and_user = Mock()
-    driver.verify_simorgh = Mock()
-    driver._setup_webhook = Mock()
-    container = driver._client.containers.create.return_value
-    container.exec_run.return_value = 0, b""
-    slug = "u-1234567890abcdef1234"
-    driver.provision(Mock(), slug=slug, image=api.S.simorgh_image, delivery_mode="webhook",
-                     domain="example.org", bot_token="test", bot_username="shop_bot",
-                     admin_telegram_id=1, db_name="db", db_user="user", db_password="test",
-                     max_connections=20, cpu=.5, mem_mb=256, pids_limit=96)
-    driver.create_db_and_user.assert_called_once_with("db", "user", "test", 20)
-    args = driver.client.containers.create.call_args.kwargs
-    assert args["environment"]["BOT_USERNAME"] == "shop_bot"
-    assert any(c.args[0] == "customerdata" for c in driver.client.networks.get.call_args_list)
-    driver.verify_simorgh.assert_called_once_with("example.org", slug, "test")
-    driver._setup_webhook.assert_called_once_with("example.org", slug, "test", simorgh=True)
 
 
 @pytest.mark.asyncio
@@ -1048,20 +1019,24 @@ async def test_invite_exclusions_and_paging(db):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("history", [False, True])
-async def test_catalog_replacement_preserves_failed_orders(db, history):
+@pytest.mark.parametrize(("migration", "retired"), [
+    ("e80934_retire_legacy", "pasargad"),
+    ("f31c82_retire_panel_builder", "simorgh"),
+])
+async def test_catalog_replacement_preserves_failed_orders(db, history, migration, retired):
     from runpy import run_path
     from alembic.operations import Operations
     from alembic.migration import MigrationContext
     from app.db.models import Product
 
-    upgrade = run_path("alembic/versions/e80934_retire_legacy.py")["upgrade"]
+    upgrade = run_path(f"alembic/versions/{migration}.py")["upgrade"]
 
     def migrate(conn):
         with Operations.context(MigrationContext.configure(conn)):
             upgrade()
 
     async with db.begin() as s:
-        product = await s.scalar(select(Product).where(Product.slug == "simorgh"))
+        product = await s.scalar(select(Product).where(Product.slug == "mirza"))
         pid = product.id
         if history:
             plan = await s.scalar(select(Plan).where(Plan.product_id == pid, Plan.kind == "trial"))
@@ -1069,7 +1044,7 @@ async def test_catalog_replacement_preserves_failed_orders(db, history):
                 s, user_id=1, product_id=pid, plan=plan, admin_telegram_id=1,
                 bot_token="offline", bot_username="test", idempotency_key="old-test")
             await instances.finalize_failure(s, order.id, "offline")
-        product.slug = "pasargad"
+        product.slug = retired
         await s.flush()
         await (await s.connection()).run_sync(migrate)
     async with db() as s:

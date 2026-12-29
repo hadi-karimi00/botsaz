@@ -23,7 +23,6 @@ def payload(inst, plan):
         "image": inst.meta.get("image", settings.product_image),
         "delivery_mode": settings.instance_mode,
         "domain": settings.panel_domain if settings.instance_mode != "polling" else None,
-        "bot_username": inst.bot_username,
         "bot_token": decrypt(inst.bot_token_encrypted),
         "admin_telegram_id": inst.admin_telegram_id,
         "db_name": inst.db_name,

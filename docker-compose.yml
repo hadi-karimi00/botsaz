@@ -118,13 +118,6 @@ services:
       context: ./products
       dockerfile: mirza/Dockerfile
 
-  simorgh-image:
-    profiles: ["images"]
-    image: botsaz/simorgh:3.4.0
-    build:
-      context: ./products
-      dockerfile: simorgh/Dockerfile
-
   # Sales bot (aiogram, Bot API long polling).
   sales-bot:
     build:

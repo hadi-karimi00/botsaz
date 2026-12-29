@@ -128,8 +128,6 @@ async def create_purchase(session: AsyncSession, *, user_id: int, product_id: in
     if not 0 < admin_telegram_id < 2**52:
         raise InvalidOrder("شناسه ادمین معتبر نیست.")
     product = await validate_plan(session, user_id, product_id, plan)
-    if product.slug == "simorgh":
-        admin_telegram_id = user_id
     fp = fingerprint(bot_token)
     # Serialize claims for the same token across different customers.
     await session.execute(select(func.pg_advisory_xact_lock(int(fp[:15], 16))))

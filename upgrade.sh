@@ -6,7 +6,6 @@ test -s .env || { echo "First install: sudo bash install.sh" >&2; exit 1; }
 docker compose config -q
 docker compose --profile images build faoxima-image
 docker compose --profile images build mirza-image
-docker compose --profile images build simorgh-image
 docker compose build sales-bot
 umask 077
 mkdir -p backups
@@ -22,5 +21,4 @@ if ! docker compose run --rm --no-deps migrate; then
 fi
 docker compose up -d --no-deps --no-build --force-recreate provisioner api worker sales-bot
 bash products/mirza/repair.sh
-bash products/simorgh/repair.sh
 docker compose ps

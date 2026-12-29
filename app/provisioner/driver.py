@@ -28,10 +28,6 @@ SLUG_RE = re.compile(r"^u-(?:[a-f0-9]{8}|[a-f0-9]{20})$")
 IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
-def webhook_secret(bot_token: str) -> str:
-    return hashlib.sha256(f"{bot_token}_faoxima_webhook_secret".encode()).hexdigest()
-
-
 class ProvisionError(Exception):
     pass
 
@@ -122,14 +118,11 @@ class DockerDriver:
     def provision(self, stage_cb, *, slug: str, image: str, delivery_mode: str,
                   domain: str | None, bot_token: str, admin_telegram_id: int,
                   db_name: str, db_user: str, db_password: str, max_connections: int,
-                  cpu: float, mem_mb: int, pids_limit: int, bot_username: str | None = None) -> dict:
+                  cpu: float, mem_mb: int, pids_limit: int) -> dict:
         if not SLUG_RE.match(slug):
             raise ProvisionError(f"invalid slug {slug!r}")
         from app.core.config import get_settings
         mirza = image == get_settings().mirza_image
-        simorgh = image == get_settings().simorgh_image
-        if simorgh and (delivery_mode != "webhook" or not bot_username):
-            raise ProvisionError("Simorgh requires a verified username and HTTPS webhook")
         if mirza and delivery_mode != "webhook":
             raise ProvisionError("Mirza requires a direct HTTPS webhook")
         container_name = f"fx-{slug}"
@@ -160,8 +153,6 @@ class DockerDriver:
                 "DOMAIN": domain or "localhost",
             }
             labels = {"platform.managed": "true", "platform.instance_slug": slug}
-            if simorgh:
-                env["BOT_USERNAME"] = bot_username
             if delivery_mode in ("webhook", "tunnel") and domain:
                 ru = slug.replace("-", "_")
                 labels.update({
@@ -202,7 +193,7 @@ class DockerDriver:
             created_container.start()
 
             stage_cb("waiting_health")
-            health_path = "app/" if mirza or simorgh else "panel/login.php"
+            health_path = "app/" if mirza else "panel/login.php"
             deadline = time.time() + 300
             while time.time() < deadline:
                 created_container.reload()
@@ -222,14 +213,12 @@ class DockerDriver:
             warning = None
             if delivery_mode in ("webhook", "tunnel") and domain:
                 stage_cb("checking_webapp")
-                if simorgh:
-                    self.verify_simorgh(domain, slug, bot_token)
-                elif mirza:
+                if mirza:
                     self.verify_mirza(domain, slug)
                 else:
                     self.verify_webapp(domain, slug)
                 stage_cb("setting_webhook")
-                warning = self._setup_webhook(domain, slug, bot_token, simorgh=simorgh)
+                warning = self._setup_webhook(domain, slug, bot_token)
 
             stage_cb("done")
             return {"container_id": created_container.id, "container_name": container_name, "menu_warning": warning}
@@ -248,35 +237,6 @@ class DockerDriver:
             if isinstance(exc, ProvisionError):
                 raise
             raise ProvisionError(str(exc)) from exc
-
-    @staticmethod
-    def verify_simorgh(domain: str, slug: str, bot_token: str) -> None:
-        with httpx.Client(base_url=f"https://{domain}/{slug}/", timeout=5) as client:
-            for attempt in range(6):
-                try:
-                    page = client.get("app/")
-                    if (page.status_code != 200 or page.headers.get("X-Botsaz-Instance") != slug
-                            or "telegram-web-app.js" not in page.text):
-                        raise ValueError
-                    health = client.get("app/api/health")
-                    if health.status_code != 200 or health.json().get("service") != "SimorghBot Mini App":
-                        raise ValueError
-                    api = client.get("app/api/me")
-                    if api.status_code != 401 or api.json().get("ok") is not False:
-                        raise ValueError
-                    # An empty object exercises nginx, the secret and the PHP loader without a user update.
-                    if client.post("webhook.php", json={}).status_code != 403:
-                        raise ValueError
-                    response = client.post("webhook.php", json={}, headers={
-                        "X-Telegram-Bot-Api-Secret-Token": webhook_secret(bot_token)
-                    })
-                    if response.status_code == 200 and response.text.strip() == "ok":
-                        return
-                except (httpx.HTTPError, ValueError, AttributeError):
-                    pass
-                if attempt < 5:
-                    time.sleep(3)
-        raise ProvisionError("Simorgh public Mini App or webhook check failed")
 
     @staticmethod
     def verify_mirza(domain: str, slug: str) -> None:
@@ -335,11 +295,10 @@ class DockerDriver:
                     time.sleep(3)
 
     @staticmethod
-    def _setup_webhook(domain: str, slug: str, bot_token: str, *, simorgh=False) -> str | None:
-        base = f"https://{domain}/{slug}/"
-        webhook_url = base + ("webhook.php" if simorgh else "index.php")
-        app_url = base + ("miniapp.php" if simorgh else "app/")
-        secret = webhook_secret(bot_token)
+    def _setup_webhook(domain: str, slug: str, bot_token: str) -> str | None:
+        webhook_url = f"https://{domain}/{slug}/index.php"
+        app_url = f"https://{domain}/{slug}/app/"
+        secret = hashlib.sha256(f"{bot_token}_faoxima_webhook_secret".encode()).hexdigest()
         with httpx.Client(timeout=8) as client:
             def tg(method, **params):
                 # Persist only known, safe diagnostics. HTTP errors may contain the bot token.
@@ -373,16 +332,11 @@ class DockerDriver:
                         time.sleep(delay)
                 raise ProvisionError(f"Telegram {method} {reason}")
 
-            # Telegram retains the last allowed_updates filter when omitted.
-            updates = ["message", "callback_query"]
-            options = {"allowed_updates": updates} if simorgh else {}
-            tg("setWebhook", url=webhook_url, secret_token=secret, drop_pending_updates=False, **options)
+            tg("setWebhook", url=webhook_url, secret_token=secret, drop_pending_updates=False)
             for attempt in range(3):
                 info = tg("getWebhookInfo")
                 if isinstance(info, dict) and info.get("url") == webhook_url:
-                    allowed = info.get("allowed_updates")
-                    if not simorgh or not allowed or set(updates).issubset(allowed):
-                        break
+                    break
                 if attempt < 2:
                     time.sleep(1)
             else:

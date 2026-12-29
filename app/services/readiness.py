@@ -25,7 +25,7 @@ TIPS = {
     "key": "کلید FIELD_ENCRYPTION_KEY نامعتبر است. کلید اصلی را بازیابی کن.",
     "provisioner": "ارتباط با سرویس نصب و کلید داخلی آن را بررسی کن.",
     "docker": "دسترسی سرویس نصب به Docker را بررسی کن.",
-    "image": "ایمیج فاکسیما، سرویس‌یار و سیمرغ را با docker compose --profile images build faoxima-image mirza-image simorgh-image بساز.",
+    "image": "ایمیج فاکسیما و محصول دوم را با docker compose --profile images build faoxima-image mirza-image بساز.",
     "mariadb": "دسترسی کاربر نصب به MariaDB را بررسی کن.",
     "network": "شبکه‌های edge و customerdata را بررسی کن.",
     "https": "رکورد DNS، گواهی HTTPS، دامنه پنل و پورت‌های ۸۰ و ۴۴۳ را بررسی کن.",
@@ -58,7 +58,7 @@ def owner_report(username, url, errors):
 
 def miniapp_launch(inst):
     # Telegram must sign initData for the purchased bot, not the seller.
-    if inst.status == "running" and inst.bot_username and inst.meta.get("image") in (S.mirza_image, S.simorgh_image):
+    if inst.status == "running" and inst.bot_username and inst.meta.get("image") == S.mirza_image:
         return f"https://t.me/{inst.bot_username}"
 
 
@@ -69,10 +69,8 @@ def instance_guide(inst):
     if not url or not inst.bot_username:
         return ""
     text = guide(inst.bot_username, url)
-    if inst.meta.get("image") in (S.mirza_image, S.simorgh_image):
+    if inst.meta.get("image") == S.mirza_image:
         text = "در ربات خریداری‌شده /start را بزن، مراحل عضویت را کامل کن و از دکمهٔ منوی همان ربات مینی‌اپ را باز کن.\n\n" + text
-    if inst.meta.get("image") == S.simorgh_image:
-        text += "\nتو مالک فروشگاه سیمرغ هستی. در چت ربات /start را بزن و در مدیریت ← اتصال پاسارگارد، آدرس، کلید API و گروه تست را تنظیم کن. فروش نمایندگی را برای هر پلن فعال کن. سفارش‌ها در صف تأیید تو هستند."
     return text
 
 

@@ -51,7 +51,6 @@ class ProvisionRequest(BaseModel):
     image: str
     delivery_mode: str = "polling"  # polling | webhook
     domain: str | None = None
-    bot_username: str | None = None
     bot_token: str
     admin_telegram_id: int
     db_name: str
@@ -78,7 +77,7 @@ def _run_job(job_id: str, req: ProvisionRequest) -> None:
         result = driver.provision(
             stage_cb,
             slug=req.slug, image=req.image, delivery_mode=req.delivery_mode,
-            domain=req.domain, bot_token=req.bot_token, bot_username=req.bot_username,
+            domain=req.domain, bot_token=req.bot_token,
             admin_telegram_id=req.admin_telegram_id,
             db_name=req.db_name, db_user=req.db_user, db_password=req.db_password,
             max_connections=req.max_connections,
@@ -121,7 +120,6 @@ def readiness() -> dict:
             client.images.get(settings.product_image)
             if settings.instance_mode == "webhook":
                 client.images.get(settings.mirza_image)
-                client.images.get(settings.simorgh_image)
         except Exception:
             errors.append("image")
         try:
@@ -140,10 +138,8 @@ def readiness() -> dict:
 
 @app.post("/jobs/provision", status_code=202, dependencies=[Depends(require_key)])
 def provision(req: ProvisionRequest, background: BackgroundTasks) -> dict:
-    if req.image not in (settings.product_image, settings.mirza_image, settings.simorgh_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
+    if req.image not in (settings.product_image, settings.mirza_image) or req.delivery_mode not in ("polling", "webhook", "tunnel"):
         raise HTTPException(400, "invalid product configuration")
-    if req.image == settings.simorgh_image and (req.delivery_mode != "webhook" or not req.bot_username):
-        raise HTTPException(400, "Simorgh requires a verified username and HTTPS webhook")
     if req.delivery_mode != "polling" and req.domain != settings.panel_domain:
         raise HTTPException(400, "domain required")
     job_id = req.job_id or uuid.uuid4().hex
